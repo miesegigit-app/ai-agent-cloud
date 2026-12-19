@@ -296,7 +296,7 @@
       <h2>Penyimpanan File (Cloudinary)</h2>
       <button class="secondary" onclick="toggleFilesModal(false)">Tutup</button>
     </div>
-    <input id="cloudFileInput" type="file" style="display:none" onchange="uploadCloudFile(event)" />
+    <input id="cloudFileInput" type="file" multiple style="display:none" onchange="uploadCloudFile(event)" />
     <button onclick="document.getElementById('cloudFileInput').click()">+ Simpan File Baru</button>
     <input id="fileSearchInput" type="text" placeholder="Cari nama file..." oninput="renderFiles(cachedFiles)" />
     <div id="filesList"></div>
@@ -828,20 +828,27 @@
     });
   }
   async function uploadCloudFile(event) {
-    const file = event.target.files[0];
+    const files = Array.from(event.target.files || []);
     event.target.value = '';
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
+    if (files.length === 0) return;
+    for (const file of files) {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
       const data = await apiFetch('/files', {
         method: 'POST',
-        body: JSON.stringify({ nama: file.name, data_url: reader.result })
+        body: JSON.stringify({ nama: file.name, data_url: dataUrl })
       });
-      if (data.error) return alert(data.error);
-      cachedFiles = data.files || [];
-      renderFiles(cachedFiles);
-    };
-    reader.readAsDataURL(file);
+      if (data.error) {
+        alert(`Gagal upload ${file.name}: ${data.error}`);
+      } else {
+        cachedFiles = data.files || [];
+        renderFiles(cachedFiles);
+      }
+    }
   }
 
   function toggleApiModal(show) {
