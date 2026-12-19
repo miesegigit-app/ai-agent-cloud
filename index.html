@@ -6,6 +6,8 @@
   <title>Agen AI Cloud 24/7 (Cloudflare + Firestore)</title>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <style>
     :root {
       --bg-base: #070b14;
@@ -182,6 +184,7 @@
     <button class="secondary" onclick="toggleProfileModal(true)">Profil</button>
     <button class="secondary" onclick="toggleModal(true)">+ Skill</button>
     <button class="secondary" onclick="toggleApiModal(true)" title="Atur URL Worker">⚙️</button>
+    <button class="secondary" onclick="logoutGoogle()" title="Keluar">Keluar</button>
     <button class="danger" onclick="clearChat()">Reset</button>
   </div>
 </header>
@@ -278,7 +281,36 @@
   </div>
 </div>
 
+<div id="authOverlay" style="position:fixed;inset:0;background:rgba(7,11,20,0.96);backdrop-filter:blur(16px);z-index:100;display:flex;align-items:center;justify-content:center;padding:16px;">
+  <div class="modal-box" style="text-align:center;max-width:360px;">
+    <h2>Masuk ke Agen AI Cloud</h2>
+    <p style="font-size:13px;color:#94a3b8;margin:0;line-height:1.5;">Silakan login menggunakan akun Google Anda untuk mengakses chat, memori, dan tugas pribadi.</p>
+    <button onclick="loginGoogle()" style="padding:12px;font-size:14px;">🔐 Masuk dengan Google</button>
+    <div id="authError" style="font-size:12px;color:#f87171;display:none;"></div>
+  </div>
+</div>
+
 <script>
+  firebase.initializeApp({
+    apiKey: "AIzaSyBude4WBuxpzQssmzzEoHhHItI7RrEp9p4",
+    authDomain: "ai-agent-cloud-aziz.firebaseapp.com",
+    projectId: "ai-agent-cloud-aziz",
+    appId: "1:514741155879:web:4c19ffb477574c754e3602"
+  });
+  const auth = firebase.auth();
+
+  function loginGoogle() {
+    const provider = new firebase.auth.GoogleAuthProvider();
+    auth.signInWithPopup(provider).catch(err => {
+      const el = document.getElementById('authError');
+      el.style.display = 'block';
+      el.textContent = err.message || 'Gagal login Google.';
+    });
+  }
+
+  function logoutGoogle() {
+    if (confirm('Keluar dari akun Google?')) auth.signOut();
+  }
   const DEFAULT_API_BASE = 'https://ai-agent-cloud.miesegigit.workers.dev';
   let API_BASE = (localStorage.getItem('worker_api_url') || DEFAULT_API_BASE).replace(/\/+$/, '');
 
@@ -703,10 +735,26 @@
     localStorage.setItem('worker_api_url', val);
     API_BASE = val;
     toggleApiModal(false);
-    loadData();
+    auth.onAuthStateChanged(user => {
+    const overlay = document.getElementById('authOverlay');
+    if (user) {
+      overlay.style.display = 'none';
+      loadData();
+    } else {
+      overlay.style.display = 'flex';
+    }
+  });
   }
 
-  loadData();
+  auth.onAuthStateChanged(user => {
+    const overlay = document.getElementById('authOverlay');
+    if (user) {
+      overlay.style.display = 'none';
+      loadData();
+    } else {
+      overlay.style.display = 'flex';
+    }
+  });
 </script>
 </body>
 </html>
