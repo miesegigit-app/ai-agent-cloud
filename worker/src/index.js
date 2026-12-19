@@ -600,7 +600,18 @@ export default {
             const dlRes = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`);
             const b64 = arrayBufferToBase64(await dlRes.arrayBuffer());
             const dataUrl = `data:image/jpeg;base64,${b64}`;
-            if (/simpan/i.test(text)) {
+
+            let shouldSave = /simpan/i.test(text);
+            if (msg.media_group_id) {
+              const mg = await fsGet(env, 'tg_media_group', {});
+              if (shouldSave) {
+                await fsSet(env, 'tg_media_group', { id: msg.media_group_id, save: true });
+              } else if (mg.id === msg.media_group_id && mg.save) {
+                shouldSave = true;
+              }
+            }
+
+            if (shouldSave) {
               const up = await uploadToCloudinary(env, dataUrl, `telegram_${Date.now()}.jpg`);
               if (!up.error) {
                 const files = await fsGet(env, 'files', []);
