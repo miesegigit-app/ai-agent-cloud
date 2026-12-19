@@ -535,7 +535,7 @@ export default {
         }
         messages.push({ role: 'user', content: text });
 
-        const state = { savedTask: null, savedSkill: null, chatId };
+        const state = { savedTask: null, savedSkill: null, chatId: env.TELEGRAM_CHAT_ID || '' };
         let reply = '';
         for (let step = 0; step < 3; step++) {
           const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
@@ -622,7 +622,7 @@ export default {
         }
         messages.push({ role: 'user', content: text });
 
-        const state = { savedTask: null, savedSkill: null, chatId };
+        const state = { savedTask: null, savedSkill: null, chatId: env.TELEGRAM_CHAT_ID || '' };
         let reply = '';
         for (let step = 0; step < 3; step++) {
           const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
