@@ -1,0 +1,418 @@
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+};
+
+const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile'];
+
+function jsonRes(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+  });
+}
+
+function nowWIB() {
+  const d = new Date(Date.now() + 7 * 3600 * 1000);
+  return d.toISOString().slice(0, 16).replace('T', ' ');
+}
+
+// --- Firestore REST API Helper (zero-dependency) ---
+async function fsGet(env, docId, fallback) {
+  const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/agent_state/${docId}?key=${env.FIREBASE_API_KEY}`;
+  const res = await fetch(url);
+  if (!res.ok) return fallback;
+  const data = await res.json();
+  const raw = data?.fields?.json?.stringValue;
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+async function fsSet(env, docId, value) {
+  const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/agent_state/${docId}?key=${env.FIREBASE_API_KEY}`;
+  await fetch(url, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fields: { json: { stringValue: JSON.stringify(value) } }
+    })
+  });
+}
+
+async function ensureSessions(env) {
+  let sessions = await fsGet(env, 'sessions', []);
+  if (!Array.isArray(sessions) || sessions.length === 0) {
+    sessions = [{ id: 'chat_' + Date.now(), title: 'Chat Baru', updated_at: nowWIB(), messages: [] }];
+    await fsSet(env, 'sessions', sessions);
+  }
+  return sessions;
+}
+
+async function ensureSkills(env) {
+  let skills = await fsGet(env, 'skills', []);
+  if (!Array.isArray(skills) || skills.length === 0) {
+    skills = [{
+      id: 'umum',
+      nama: 'Asisten Umum',
+      deskripsi: 'Asisten pribadi ramah, peduli, dan serba bisa',
+      instruksi: 'Kamu adalah asisten pribadi yang hangat, ramah, peduli, dan mudah dipahami. Gunakan bahasa Indonesia yang natural, santun, dan jelas.'
+    }];
+    await fsSet(env, 'skills', skills);
+  }
+  return skills;
+}
+
+function sessionsSummary(sessions) {
+  return sessions.map(s => ({ id: s.id, title: s.title || 'Chat Baru', updated_at: s.updated_at || '' }));
+}
+
+// --- Groq API + Fallback + Tool Use ---
+async function callGroq(env, messages, temperature = 0.7, tools = null) {
+  let lastErr = 'Error tidak diketahui.';
+  for (const model of GROQ_MODELS) {
+    const body = { model, messages, temperature };
+    if (tools && tools.length > 0) {
+      body.tools = tools;
+      body.tool_choice = 'auto';
+    }
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${env.GROQ_API_KEY}`
+      },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.choices?.[0]?.message) {
+      const msg = data.choices[0].message;
+      return { content: msg.content || '', message: msg };
+    }
+    if (res.status === 400 && tools) {
+      return callGroq(env, messages, temperature, null);
+    }
+    lastErr = data?.error?.message || `HTTP ${res.status}`;
+    if (res.status === 429) continue;
+    return { error: 'Error Groq: ' + lastErr };
+  }
+  return { error: 'Error Groq: ' + lastErr };
+}
+
+const AGENT_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'tambah_tugas',
+      description: 'Menambahkan tugas atau pengingat baru ke daftar tugas pengguna.',
+      parameters: {
+        type: 'object',
+        properties: {
+          judul: { type: 'string', description: 'Judul atau deskripsi singkat tugas' },
+          deadline: { type: 'string', description: 'Batas waktu tugas (opsional)' }
+        },
+        required: ['judul']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'lihat_tugas',
+      description: 'Melihat semua daftar tugas pengguna beserta statusnya.',
+      parameters: { type: 'object', properties: {} }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'selesaikan_tugas',
+      description: 'Menandai suatu tugas sebagai selesai berdasarkan ID atau sebagian judulnya.',
+      parameters: {
+        type: 'object',
+        properties: { id_atau_judul: { type: 'string', description: 'ID tugas atau kata kunci judul tugas' } },
+        required: ['id_atau_judul']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'waktu_sekarang',
+      description: 'Mendapatkan tanggal dan jam saat ini dalam zona waktu WIB (Asia/Jakarta).',
+      parameters: { type: 'object', properties: {} }
+    }
+  }
+];
+
+async function executeTool(name, args, env, state) {
+  if (name === 'waktu_sekarang') {
+    return JSON.stringify({ waktu_wib: nowWIB() });
+  }
+  let tasks = await fsGet(env, 'tasks', []);
+  if (name === 'lihat_tugas') {
+    return JSON.stringify({ tasks });
+  }
+  if (name === 'tambah_tugas') {
+    const judul = (args.judul || '').trim();
+    if (!judul) return JSON.stringify({ error: 'Judul tugas kosong.' });
+    const newTask = {
+      id: 'task_' + Date.now(),
+      judul,
+      deadline: (args.deadline || '').trim(),
+      status: 'belum selesai',
+      created_at: nowWIB()
+    };
+    tasks.push(newTask);
+    await fsSet(env, 'tasks', tasks);
+    state.savedTask = 'Tugas ditambahkan: ' + judul;
+    return JSON.stringify({ ok: true, task: newTask });
+  }
+  if (name === 'selesaikan_tugas') {
+    const key = (args.id_atau_judul || '').trim().toLowerCase();
+    let found = null;
+    tasks = tasks.map(t => {
+      if (!found && (String(t.id).toLowerCase() === key || (key && (t.judul || '').toLowerCase().includes(key)))) {
+        found = { ...t, status: 'selesai' };
+        return found;
+      }
+      return t;
+    });
+    if (found) {
+      await fsSet(env, 'tasks', tasks);
+      state.savedTask = 'Tugas selesai: ' + found.judul;
+      return JSON.stringify({ ok: true, task: found });
+    }
+    return JSON.stringify({ ok: false, message: 'Tugas tidak ditemukan.' });
+  }
+  return JSON.stringify({ error: 'Tool tidak dikenal.' });
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    try {
+      if (path === '/load' && request.method === 'GET') {
+        const [skills, sessions, notes, tasks] = await Promise.all([
+          ensureSkills(env),
+          ensureSessions(env),
+          fsGet(env, 'notes', []),
+          fsGet(env, 'tasks', [])
+        ]);
+        const reqId = url.searchParams.get('session_id') || sessions[0].id;
+        const active = sessions.find(s => s.id === reqId) || sessions[0];
+        return jsonRes({
+          skills,
+          memory: active.messages || [],
+          sessions: sessionsSummary(sessions),
+          active_session_id: active.id,
+          notes,
+          tasks
+        });
+      }
+
+      if (path === '/sessions') {
+        let sessions = await ensureSessions(env);
+        if (request.method === 'POST') {
+          const newId = 'chat_' + Date.now();
+          sessions.unshift({ id: newId, title: 'Chat Baru', updated_at: nowWIB(), messages: [] });
+          await fsSet(env, 'sessions', sessions);
+          return jsonRes({ ok: true, sessions: sessionsSummary(sessions), active_session_id: newId, memory: [] });
+        }
+        if (request.method === 'DELETE') {
+          const { id } = await request.json();
+          sessions = sessions.filter(s => s.id !== id);
+          if (sessions.length === 0) {
+            sessions = [{ id: 'chat_' + Date.now(), title: 'Chat Baru', updated_at: nowWIB(), messages: [] }];
+          }
+          await fsSet(env, 'sessions', sessions);
+          return jsonRes({ ok: true, sessions: sessionsSummary(sessions), active_session_id: sessions[0].id, memory: sessions[0].messages || [] });
+        }
+      }
+
+      if (path === '/skills') {
+        let skills = await ensureSkills(env);
+        const body = await request.json();
+        if (request.method === 'POST') {
+          if (!body.nama || !body.instruksi) return jsonRes({ error: 'Nama dan instruksi wajib diisi.' });
+          const id = body.nama.toLowerCase().replace(/[^a-z0-9_]/g, '_') + '_' + Date.now();
+          skills.push({ id, nama: body.nama.trim(), deskripsi: (body.deskripsi || '').trim(), instruksi: body.instruksi.trim() });
+          await fsSet(env, 'skills', skills);
+          return jsonRes({ ok: true, skills });
+        }
+        if (request.method === 'PUT') {
+          skills = skills.map(s => s.id === body.id ? { ...s, nama: body.nama.trim(), deskripsi: (body.deskripsi || '').trim(), instruksi: body.instruksi.trim() } : s);
+          await fsSet(env, 'skills', skills);
+          return jsonRes({ ok: true, skills });
+        }
+        if (request.method === 'DELETE') {
+          if (skills.length <= 1) return jsonRes({ error: 'Minimal harus tersisa 1 skill.' });
+          skills = skills.filter(s => s.id !== body.id);
+          await fsSet(env, 'skills', skills);
+          return jsonRes({ ok: true, skills });
+        }
+      }
+
+      if (path === '/notes' && request.method === 'DELETE') {
+        const { id } = await request.json();
+        let notes = await fsGet(env, 'notes', []);
+        notes = notes.filter(n => String(n.id) !== String(id));
+        await fsSet(env, 'notes', notes);
+        return jsonRes({ ok: true, notes });
+      }
+
+      if (path === '/tasks') {
+        let tasks = await fsGet(env, 'tasks', []);
+        const { id } = await request.json();
+        if (request.method === 'PATCH') {
+          tasks = tasks.map(t => String(t.id) === String(id) ? { ...t, status: t.status === 'selesai' ? 'belum selesai' : 'selesai' } : t);
+          await fsSet(env, 'tasks', tasks);
+          return jsonRes({ ok: true, tasks });
+        }
+        if (request.method === 'DELETE') {
+          tasks = tasks.filter(t => String(t.id) !== String(id));
+          await fsSet(env, 'tasks', tasks);
+          return jsonRes({ ok: true, tasks });
+        }
+      }
+
+      if (path === '/clear' && request.method === 'POST') {
+        const { session_id } = await request.json();
+        const sessions = await ensureSessions(env);
+        const s = sessions.find(x => x.id === session_id) || sessions[0];
+        s.messages = [];
+        s.title = 'Chat Baru';
+        s.updated_at = nowWIB();
+        await fsSet(env, 'sessions', sessions);
+        return jsonRes({ ok: true });
+      }
+
+      if (path === '/chat' && request.method === 'POST') {
+        const { message, skill_id, session_id } = await request.json();
+        const text = (message || '').trim();
+        if (!text) return jsonRes({ error: 'Pesan kosong.' });
+
+        const [skills, sessions, notes] = await Promise.all([
+          ensureSkills(env),
+          ensureSessions(env),
+          fsGet(env, 'notes', [])
+        ]);
+        const activeSkill = skills.find(s => s.id === skill_id) || skills[0];
+        const sessionIdx = Math.max(0, sessions.findIndex(s => s.id === session_id));
+        const memory = sessions[sessionIdx].messages || [];
+
+        let systemPrompt = activeSkill.instruksi + '\n\n[GAYA KOMUNIKASI]: Bersikaplah ramah, hangat, peduli, intuitif, dan gunakan bahasa Indonesia yang mudah dipahami.';
+        if (notes.length > 0) {
+          systemPrompt += '\n\n[MEMORI PERMANEN PENGGUNA]:\n' + notes.map(n => '- ' + n.isi).join('\n');
+        }
+
+        const messages = [{ role: 'system', content: systemPrompt }];
+        for (const item of memory.slice(-10)) {
+          messages.push({ role: item.role === 'user' ? 'user' : 'assistant', content: item.content });
+        }
+        messages.push({ role: 'user', content: text });
+
+        const state = { savedTask: null };
+        let reply = '';
+        for (let step = 0; step < 3; step++) {
+          const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
+          if (res.error) return jsonRes({ error: res.error });
+          const msgObj = res.message || {};
+          const toolCalls = msgObj.tool_calls || [];
+          if (toolCalls.length === 0) {
+            reply = res.content || '';
+            break;
+          }
+          messages.push(msgObj);
+          for (const tc of toolCalls) {
+            let args = {};
+            try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
+            const toolOut = await executeTool(tc.function?.name, args, env, state);
+            messages.push({ role: 'tool', tool_call_id: tc.id || `call_${step}`, name: tc.function?.name, content: toolOut });
+          }
+        }
+        if (!reply) {
+          const finalRes = await callGroq(env, messages, 0.7, null);
+          if (finalRes.error) return jsonRes({ error: finalRes.error });
+          reply = finalRes.content || '';
+        }
+
+        // Auto-memory ringan
+        let savedMemory = null;
+        const extPrompt = `Analisis pesan pengguna: "${text}".\nCatatan yang sudah ada:\n${notes.map(n => '- ' + n.isi).join('\n')}\nBalas HANYA JSON valid: {"new_memory": "..."} (kosongkan "" jika tidak ada fakta/preferensi permanen baru).`;
+        const extRes = await callGroq(env, [
+          { role: 'system', content: 'Ekstraktor memori permanen. Balas HANYA 1 objek JSON valid.' },
+          { role: 'user', content: extPrompt }
+        ], 0.1, null);
+        if (!extRes.error && extRes.content) {
+          const m = extRes.content.match(/\{[\s\S]*\}/);
+          if (m) {
+            try {
+              const parsed = JSON.parse(m[0]);
+              const cand = (parsed.new_memory || '').trim();
+              if (cand && !notes.some(n => (n.isi || '').toLowerCase() === cand.toLowerCase())) {
+                notes.push({ id: Date.now(), isi: cand, waktu: nowWIB() });
+                await fsSet(env, 'notes', notes);
+                savedMemory = cand;
+              }
+            } catch {}
+          }
+        }
+
+        memory.push({ role: 'user', content: text, skill: activeSkill.nama, waktu: nowWIB() });
+        memory.push({ role: 'assistant', content: reply, skill: activeSkill.nama, waktu: nowWIB() });
+        sessions[sessionIdx].messages = memory;
+        sessions[sessionIdx].updated_at = nowWIB();
+        if (sessions[sessionIdx].title === 'Chat Baru') {
+          sessions[sessionIdx].title = text.length > 40 ? text.slice(0, 40) + '...' : text;
+        }
+        await fsSet(env, 'sessions', sessions);
+
+        return jsonRes({
+          reply,
+          memory,
+          sessions: sessionsSummary(sessions),
+          active_session_id: sessions[sessionIdx].id,
+          notes,
+          tasks: await fsGet(env, 'tasks', []),
+          saved_memory: savedMemory,
+          saved_task: state.savedTask
+        });
+      }
+
+      return jsonRes({ error: 'Endpoint tidak ditemukan.' }, 404);
+    } catch (err) {
+      return jsonRes({ error: err.message || 'Internal Server Error' }, 500);
+    }
+  },
+
+  async scheduled(event, env, ctx) {
+    const tasks = await fsGet(env, 'tasks', []);
+    const pending = tasks.filter(t => t.status !== 'selesai');
+    if (pending.length === 0) return;
+
+    const listText = pending.map(t => `- ${t.judul}${t.deadline ? ` (Deadline: ${t.deadline})` : ''}`).join('\n');
+    const res = await callGroq(env, [
+      { role: 'system', content: 'Kamu adalah asisten pribadi yang ramah. Buat ringkasan pengingat pagi singkat dalam bahasa Indonesia.' },
+      { role: 'user', content: `Berikut tugas yang belum selesai:\n${listText}` }
+    ], 0.5, null);
+
+    if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID && res.content) {
+      await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `🌅 Pengingat Tugas Harian:\n\n${res.content}` })
+      });
+    }
+  }
+};

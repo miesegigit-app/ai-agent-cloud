@@ -1,0 +1,6 @@
+name = "ai-agent-cloud"
+main = "src/index.js"
+compatibility_date = "2024-12-01"
+
+[triggers]
+crons = ["0 1 * * *"]
