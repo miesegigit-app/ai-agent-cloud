@@ -16,6 +16,41 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
+async function sha1Hex(str) {
+  const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function uploadToCloudinary(env, dataUrl, fileName) {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const folder = 'ai-agent-cloud';
+  const sigStr = `folder=${folder}&timestamp=${timestamp}${env.CLOUDINARY_API_SECRET}`;
+  const signature = await sha1Hex(sigStr);
+
+  const form = new FormData();
+  form.append('file', dataUrl);
+  form.append('api_key', env.CLOUDINARY_API_KEY);
+  form.append('timestamp', String(timestamp));
+  form.append('folder', folder);
+  form.append('signature', signature);
+
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/auto/upload`, {
+    method: 'POST',
+    body: form
+  });
+  const data = await res.json();
+  if (!res.ok || !data.secure_url) {
+    return { error: data?.error?.message || 'Gagal upload ke Cloudinary.' };
+  }
+  return {
+    id: 'file_' + Date.now(),
+    nama: fileName || data.original_filename || 'file',
+    url: data.secure_url,
+    public_id: data.public_id,
+    waktu: nowWIB()
+  };
+}
+
 async function callGroqVision(env, promptText, imageDataUrl) {
   let lastErr = 'Error vision tidak diketahui.';
   for (const model of GROQ_VISION_MODELS) {
@@ -335,11 +370,12 @@ export default {
       }
 
       if (path === '/load' && request.method === 'GET') {
-        const [skills, sessions, notes, tasks] = await Promise.all([
+        const [skills, sessions, notes, tasks, files] = await Promise.all([
           ensureSkills(env),
           ensureSessions(env),
           fsGet(env, 'notes', []),
-          fsGet(env, 'tasks', [])
+          fsGet(env, 'tasks', []),
+          fsGet(env, 'files', [])
         ]);
         const reqId = url.searchParams.get('session_id') || sessions[0].id;
         const active = sessions.find(s => s.id === reqId) || sessions[0];
@@ -349,7 +385,8 @@ export default {
           sessions: sessionsSummary(sessions),
           active_session_id: active.id,
           notes,
-          tasks
+          tasks,
+          files
         });
       }
 
@@ -392,6 +429,25 @@ export default {
           skills = skills.filter(s => s.id !== body.id);
           await fsSet(env, 'skills', skills);
           return jsonRes({ ok: true, skills });
+        }
+      }
+
+      if (path === '/files') {
+        let files = await fsGet(env, 'files', []);
+        if (request.method === 'GET') return jsonRes({ ok: true, files });
+        const body = await request.json();
+        if (request.method === 'POST') {
+          if (!body.data_url) return jsonRes({ error: 'File kosong.' });
+          const uploaded = await uploadToCloudinary(env, body.data_url, body.nama || 'file');
+          if (uploaded.error) return jsonRes({ error: uploaded.error }, 500);
+          files.unshift(uploaded);
+          await fsSet(env, 'files', files);
+          return jsonRes({ ok: true, file: uploaded, files });
+        }
+        if (request.method === 'DELETE') {
+          files = files.filter(f => String(f.id) !== String(body.id));
+          await fsSet(env, 'files', files);
+          return jsonRes({ ok: true, files });
         }
       }
 
@@ -465,7 +521,22 @@ export default {
           if (filePath) {
             const dlRes = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`);
             const b64 = arrayBufferToBase64(await dlRes.arrayBuffer());
-            const vRes = await callGroqVision(env, text || 'Tolong analisis gambar ini. Jika ada teks, struk, atau QR code, baca dan jelaskan isinya dengan rapi dalam bahasa Indonesia.', `data:image/jpeg;base64,${b64}`);
+            const dataUrl = `data:image/jpeg;base64,${b64}`;
+            if (/simpan/i.test(text)) {
+              const up = await uploadToCloudinary(env, dataUrl, `telegram_${Date.now()}.jpg`);
+              if (!up.error) {
+                const files = await fsGet(env, 'files', []);
+                files.unshift(up);
+                await fsSet(env, 'files', files);
+                await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ chat_id: chatId, text: `Gambar berhasil disimpan ke Cloudinary:\n${up.url}` })
+                });
+                return jsonRes({ ok: true });
+              }
+            }
+            const vRes = await callGroqVision(env, text || 'Tolong analisis gambar ini. Jika ada teks, struk, atau QR code, baca dan jelaskan isinya dengan rapi dalam bahasa Indonesia.', dataUrl);
             const replyText = vRes.content || ('Maaf, gagal membaca gambar: ' + vRes.error);
             await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
               method: 'POST',

@@ -174,10 +174,10 @@
     .btn-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
     .google-btn { background: #ffffff; color: #1f2937; border: 1px solid #e2e8f0; padding: 11px 16px; font-size: 14px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,0.2); }
     .google-btn:hover:not(:disabled) { background: #f8fafc; box-shadow: 0 6px 18px rgba(255,255,255,0.15); filter: none; }
-    #modal, #notesModal, #tasksModal, #apiModal, #profileModal { display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    #modal, #notesModal, #tasksModal, #apiModal, #profileModal, #filesModal { display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
     .modal-box { background: #131c31; border: 1px solid var(--border-subtle); border-radius: 16px; padding: 20px; width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 12px; max-height: 85vh; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5); animation: modalIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
     .modal-box h2 { margin: 0; font-size: 16px; }
-    #notesList, #tasksList, #skillsManageList { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; max-height: 55vh; }
+    #notesList, #tasksList, #skillsManageList, #filesList { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; max-height: 55vh; }
     .note-item { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
     .note-text { font-size: 13px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
     .note-time { font-size: 11px; color: #94a3b8; margin-top: 4px; }
@@ -197,6 +197,7 @@
     <select id="skillSelect"></select>
     <button class="secondary" onclick="toggleTasksModal(true)">Tugas</button>
     <button class="secondary" onclick="toggleNotesModal(true)">Memori</button>
+    <button class="secondary" onclick="toggleFilesModal(true)">File</button>
     <button class="secondary" onclick="toggleProfileModal(true)">Profil</button>
     <button class="secondary" onclick="toggleModal(true)">+ Skill</button>
     <button class="secondary btn-icon" onclick="toggleApiModal(true)" title="Atur URL Worker">
@@ -289,6 +290,18 @@
   </div>
 </div>
 
+<div id="filesModal">
+  <div class="modal-box">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2>Penyimpanan File (Cloudinary)</h2>
+      <button class="secondary" onclick="toggleFilesModal(false)">Tutup</button>
+    </div>
+    <input id="cloudFileInput" type="file" style="display:none" onchange="uploadCloudFile(event)" />
+    <button onclick="document.getElementById('cloudFileInput').click()">+ Simpan File Baru</button>
+    <div id="filesList"></div>
+  </div>
+</div>
+
 <div id="profileModal">
   <div class="modal-box">
     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -347,6 +360,7 @@
   let cachedNotes = [];
   let cachedSkills = [];
   let cachedTasks = [];
+  let cachedFiles = [];
   let cachedMemory = [];
   let activeSessionId = '';
 
@@ -380,12 +394,14 @@
       cachedSkills = data.skills || [];
       cachedNotes = data.notes || [];
       cachedTasks = data.tasks || [];
+      cachedFiles = data.files || [];
       cachedMemory = data.memory || [];
       renderSkills(cachedSkills);
       renderSessions(data.sessions || []);
       renderMemory(cachedMemory);
       renderNotes(cachedNotes);
       renderTasks(cachedTasks);
+      renderFiles(cachedFiles);
     } catch (e) {
       chatEl.innerHTML = `<div style="color:#f87171; text-align:center; margin-top:40px; line-height:1.6;">Belum terhubung ke Cloudflare Worker (<code>${API_BASE}</code>).<br/>Klik tombol <b>⚙️</b> di kanan atas untuk mengatur URL Worker Anda.</div>`;
     }
@@ -754,6 +770,60 @@
     a.download = `chat-${activeSessionId || 'export'}.md`;
     a.click();
     URL.revokeObjectURL(a.href);
+  }
+
+  function toggleFilesModal(show) {
+    document.getElementById('filesModal').style.display = show ? 'flex' : 'none';
+    if (show) renderFiles(cachedFiles);
+  }
+  function renderFiles(files) {
+    const listEl = document.getElementById('filesList');
+    listEl.innerHTML = '';
+    if (!files || files.length === 0) {
+      listEl.innerHTML = '<div style="color:#94a3b8;font-size:13px;text-align:center;padding:16px 0;">Belum ada file tersimpan.</div>';
+      return;
+    }
+    files.forEach(f => {
+      const row = document.createElement('div');
+      row.className = 'note-item';
+      row.innerHTML = `<div style="flex:1;min-width:0;"><div class="note-text" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;"></div><div class="note-time"></div></div>`;
+      row.querySelector('.note-text').textContent = f.nama || 'File';
+      row.querySelector('.note-time').textContent = f.waktu || '';
+      const btns = document.createElement('div');
+      btns.style.cssText = 'display:flex;gap:6px;';
+      const openBtn = document.createElement('a');
+      openBtn.href = f.url;
+      openBtn.target = '_blank';
+      openBtn.innerHTML = '<button class="secondary" style="padding:4px 8px;font-size:12px;">Buka</button>';
+      const delBtn = document.createElement('button');
+      delBtn.className = 'danger';
+      delBtn.style.cssText = 'padding:4px 8px;font-size:12px;';
+      delBtn.textContent = 'Hapus';
+      delBtn.onclick = async () => {
+        const data = await apiFetch('/files', { method: 'DELETE', body: JSON.stringify({ id: f.id }) });
+        if (!data.error) { cachedFiles = data.files || []; renderFiles(cachedFiles); }
+      };
+      btns.appendChild(openBtn);
+      btns.appendChild(delBtn);
+      row.appendChild(btns);
+      listEl.appendChild(row);
+    });
+  }
+  async function uploadCloudFile(event) {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const data = await apiFetch('/files', {
+        method: 'POST',
+        body: JSON.stringify({ nama: file.name, data_url: reader.result })
+      });
+      if (data.error) return alert(data.error);
+      cachedFiles = data.files || [];
+      renderFiles(cachedFiles);
+    };
+    reader.readAsDataURL(file);
   }
 
   function toggleApiModal(show) {
