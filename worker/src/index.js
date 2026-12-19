@@ -146,6 +146,37 @@ const AGENT_TOOLS = [
       description: 'Mendapatkan tanggal dan jam saat ini dalam zona waktu WIB (Asia/Jakarta).',
       parameters: { type: 'object', properties: {} }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'buat_skill',
+      description: 'Membuat dan menyimpan skill/peran baru untuk asisten AI ke database.',
+      parameters: {
+        type: 'object',
+        properties: {
+          nama: { type: 'string', description: 'Nama singkat skill (maksimal 3-4 kata)' },
+          deskripsi: { type: 'string', description: 'Penjelasan singkat fungsi skill' },
+          instruksi: { type: 'string', description: 'System prompt lengkap dalam bahasa Indonesia untuk peran skill ini' }
+        },
+        required: ['nama', 'instruksi']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'buat_pengingat',
+      description: 'Menjadwalkan pengiriman pesan pengingat ke Telegram pada tanggal dan jam tertentu (WIB). Panggil waktu_sekarang() dulu jika perlu.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pesan: { type: 'string', description: 'Isi pesan pengingat yang akan dikirim ke Telegram' },
+          waktu_wib: { type: 'string', description: 'Waktu kirim format YYYY-MM-DD HH:MM dalam zona WIB' }
+        },
+        required: ['pesan', 'waktu_wib']
+      }
+    }
   }
 ];
 
@@ -188,6 +219,34 @@ async function executeTool(name, args, env, state) {
       return JSON.stringify({ ok: true, task: found });
     }
     return JSON.stringify({ ok: false, message: 'Tugas tidak ditemukan.' });
+  }
+  if (name === 'buat_skill') {
+    const nama = (args.nama || '').trim();
+    const instruksi = (args.instruksi || '').trim();
+    if (!nama || !instruksi) return JSON.stringify({ error: 'Nama dan instruksi skill wajib diisi.' });
+    const skills = await ensureSkills(env);
+    const id = nama.toLowerCase().replace(/[^a-z0-9_]/g, '_') + '_' + Date.now();
+    const newSkill = { id, nama, deskripsi: (args.deskripsi || '').trim(), instruksi };
+    skills.push(newSkill);
+    await fsSet(env, 'skills', skills);
+    state.savedSkill = nama;
+    return JSON.stringify({ ok: true, skill: newSkill });
+  }
+  if (name === 'buat_pengingat') {
+    const pesan = (args.pesan || '').trim();
+    const waktuWib = (args.waktu_wib || '').trim();
+    if (!pesan || !waktuWib) return JSON.stringify({ error: 'Pesan dan waktu_wib wajib diisi.' });
+    const reminders = await fsGet(env, 'reminders', []);
+    const rem = {
+      id: 'rem_' + Date.now(),
+      pesan,
+      waktu_wib: waktuWib,
+      chat_id: state.chatId || env.TELEGRAM_CHAT_ID || '',
+      sent: false
+    };
+    reminders.push(rem);
+    await fsSet(env, 'reminders', reminders);
+    return JSON.stringify({ ok: true, reminder: rem });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
@@ -357,7 +416,7 @@ export default {
         }
         messages.push({ role: 'user', content: text });
 
-        const state = { savedTask: null };
+        const state = { savedTask: null, savedSkill: null, chatId };
         let reply = '';
         for (let step = 0; step < 3; step++) {
           const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
@@ -432,7 +491,7 @@ export default {
         }
         messages.push({ role: 'user', content: text });
 
-        const state = { savedTask: null };
+        const state = { savedTask: null, savedSkill: null, chatId };
         let reply = '';
         for (let step = 0; step < 3; step++) {
           const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
@@ -495,7 +554,9 @@ export default {
           active_session_id: sessions[sessionIdx].id,
           notes,
           tasks: await fsGet(env, 'tasks', []),
+          skills: state.savedSkill ? await ensureSkills(env) : undefined,
           saved_memory: savedMemory,
+          saved_skill: state.savedSkill,
           saved_task: state.savedTask
         });
       }
@@ -507,22 +568,48 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    const tasks = await fsGet(env, 'tasks', []);
-    const pending = tasks.filter(t => t.status !== 'selesai');
-    if (pending.length === 0) return;
+    const now = nowWIB();
 
-    const listText = pending.map(t => `- ${t.judul}${t.deadline ? ` (Deadline: ${t.deadline})` : ''}`).join('\n');
-    const res = await callGroq(env, [
-      { role: 'system', content: 'Kamu adalah asisten pribadi yang ramah. Buat ringkasan pengingat pagi singkat dalam bahasa Indonesia.' },
-      { role: 'user', content: `Berikut tugas yang belum selesai:\n${listText}` }
-    ], 0.5, null);
+    // 1. Cek pengingat terjadwal (setiap menit)
+    let reminders = await fsGet(env, 'reminders', []);
+    let changed = false;
+    for (const r of reminders) {
+      if (!r.sent && r.waktu_wib && now >= r.waktu_wib) {
+        const targetChat = r.chat_id || env.TELEGRAM_CHAT_ID;
+        if (env.TELEGRAM_BOT_TOKEN && targetChat) {
+          await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: targetChat, text: `⏰ Pengingat:\n${r.pesan}` })
+          });
+        }
+        r.sent = true;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await fsSet(env, 'reminders', reminders.filter(r => !r.sent));
+    }
 
-    if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID && res.content) {
-      await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `🌅 Pengingat Tugas Harian:\n\n${res.content}` })
-      });
+    // 2. Ringkasan tugas harian jam 08:00 WIB
+    if (now.endsWith('08:00')) {
+      const tasks = await fsGet(env, 'tasks', []);
+      const pending = tasks.filter(t => t.status !== 'selesai');
+      if (pending.length === 0) return;
+
+      const listText = pending.map(t => `- ${t.judul}${t.deadline ? ` (Deadline: ${t.deadline})` : ''}`).join('\n');
+      const res = await callGroq(env, [
+        { role: 'system', content: 'Kamu adalah asisten pribadi yang ramah. Buat ringkasan pengingat pagi singkat dalam bahasa Indonesia.' },
+        { role: 'user', content: `Berikut tugas yang belum selesai:\n${listText}` }
+      ], 0.5, null);
+
+      if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID && res.content) {
+        await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `🌅 Pengingat Tugas Harian:\n\n${res.content}` })
+        });
+      }
     }
   }
 };
