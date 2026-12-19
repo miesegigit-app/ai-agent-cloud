@@ -47,8 +47,25 @@ async function uploadToCloudinary(env, dataUrl, fileName) {
     nama: fileName || data.original_filename || 'file',
     url: data.secure_url,
     public_id: data.public_id,
+    resource_type: data.resource_type || 'image',
     waktu: nowWIB()
   };
+}
+
+async function deleteFromCloudinary(env, publicId, resourceType = 'image') {
+  if (!publicId) return;
+  const timestamp = Math.floor(Date.now() / 1000);
+  const sigStr = `public_id=${publicId}&timestamp=${timestamp}${env.CLOUDINARY_API_SECRET}`;
+  const signature = await sha1Hex(sigStr);
+  const form = new FormData();
+  form.append('public_id', publicId);
+  form.append('api_key', env.CLOUDINARY_API_KEY);
+  form.append('timestamp', String(timestamp));
+  form.append('signature', signature);
+  await fetch(`https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/${resourceType}/destroy`, {
+    method: 'POST',
+    body: form
+  });
 }
 
 async function callGroqVision(env, promptText, imageDataUrl) {
@@ -400,6 +417,7 @@ async function executeTool(name, args, env, state) {
     const target = files.find(f => String(f.id).toLowerCase() === q || (f.nama || '').toLowerCase().includes(q));
     if (!target) return JSON.stringify({ ok: false, message: 'File tidak ditemukan.' });
     files = files.filter(f => f.id !== target.id);
+    await deleteFromCloudinary(env, target.public_id, target.resource_type || 'image');
     await fsSet(env, 'files', files);
     return JSON.stringify({ ok: true, deleted: target.nama });
   }
@@ -503,6 +521,8 @@ export default {
           return jsonRes({ ok: true, file: uploaded, files });
         }
         if (request.method === 'DELETE') {
+          const target = files.find(f => String(f.id) === String(body.id));
+          if (target) await deleteFromCloudinary(env, target.public_id, target.resource_type || 'image');
           files = files.filter(f => String(f.id) !== String(body.id));
           await fsSet(env, 'files', files);
           return jsonRes({ ok: true, files });
