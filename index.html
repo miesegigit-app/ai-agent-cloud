@@ -161,6 +161,10 @@
     .hint { max-width: 840px; margin: 8px auto 0; font-size: 12px; color: var(--text-muted); }
     .hint code { background: rgba(15, 23, 42, 0.9); padding: 2px 6px; border-radius: 5px; color: #38bdf8; border: 1px solid var(--border-subtle); }
 
+    .icon { width: 15px; height: 15px; vertical-align: -2px; flex-shrink: 0; }
+    .btn-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+    .google-btn { background: #ffffff; color: #1f2937; border: 1px solid #e2e8f0; padding: 11px 16px; font-size: 14px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,0.2); }
+    .google-btn:hover:not(:disabled) { background: #f8fafc; box-shadow: 0 6px 18px rgba(255,255,255,0.15); filter: none; }
     #modal, #notesModal, #tasksModal, #apiModal, #profileModal { display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
     .modal-box { background: #131c31; border: 1px solid var(--border-subtle); border-radius: 16px; padding: 20px; width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 12px; max-height: 85vh; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5); animation: modalIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
     .modal-box h2 { margin: 0; font-size: 16px; }
@@ -174,7 +178,10 @@
 
 <header>
   <div style="display:flex; align-items:center; gap:10px;">
-    <button class="secondary" onclick="toggleSidebar()" title="Riwayat Chat">☰ Riwayat</button>
+    <button class="secondary btn-icon" onclick="toggleSidebar()" title="Riwayat Chat">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      <span>Riwayat</span>
+    </button>
     <h1>Agen AI Cloud</h1>
   </div>
   <div class="controls">
@@ -183,7 +190,9 @@
     <button class="secondary" onclick="toggleNotesModal(true)">Memori</button>
     <button class="secondary" onclick="toggleProfileModal(true)">Profil</button>
     <button class="secondary" onclick="toggleModal(true)">+ Skill</button>
-    <button class="secondary" onclick="toggleApiModal(true)" title="Atur URL Worker">⚙️</button>
+    <button class="secondary btn-icon" onclick="toggleApiModal(true)" title="Atur URL Worker">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
     <button class="secondary" onclick="logoutGoogle()" title="Keluar">Keluar</button>
     <button class="danger" onclick="clearChat()">Reset</button>
   </div>
@@ -285,7 +294,10 @@
   <div class="modal-box" style="text-align:center;max-width:360px;">
     <h2>Masuk ke Agen AI Cloud</h2>
     <p style="font-size:13px;color:#94a3b8;margin:0;line-height:1.5;">Silakan login menggunakan akun Google Anda untuk mengakses chat, memori, dan tugas pribadi.</p>
-    <button onclick="loginGoogle()" style="padding:12px;font-size:14px;">🔐 Masuk dengan Google</button>
+    <button onclick="loginGoogle()" class="btn-icon google-btn">
+      <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/></svg>
+      <span>Masuk dengan Google</span>
+    </button>
     <div id="authError" style="font-size:12px;color:#f87171;display:none;"></div>
   </div>
 </div>
@@ -513,9 +525,9 @@
         }
         if (data.notes) { cachedNotes = data.notes; renderNotes(cachedNotes); }
         if (data.tasks) { cachedTasks = data.tasks; renderTasks(cachedTasks); }
-        if (data.saved_memory) appendBadge('📌 Disimpan ke memori: ' + data.saved_memory, 'rgba(56, 189, 248, 0.4)', '#7dd3fc');
-        if (data.saved_skill) appendBadge('✨ Skill baru ditambahkan: ' + data.saved_skill, 'rgba(16, 185, 129, 0.5)', '#6ee7b7');
-        if (data.saved_task) appendBadge('✅ ' + data.saved_task, 'rgba(250, 204, 21, 0.5)', '#fde047');
+        if (data.saved_memory) appendBadge('Disimpan ke memori: ' + data.saved_memory, 'rgba(56, 189, 248, 0.4)', '#7dd3fc');
+        if (data.saved_skill) appendBadge('Skill baru ditambahkan: ' + data.saved_skill, 'rgba(16, 185, 129, 0.5)', '#6ee7b7');
+        if (data.saved_task) appendBadge(data.saved_task, 'rgba(250, 204, 21, 0.5)', '#fde047');
       }
     } catch (e) {
       typingDiv.remove();
@@ -670,7 +682,7 @@
       title.textContent = t.judul || '';
       const meta = document.createElement('div');
       meta.className = 'note-time';
-      meta.textContent = `${t.status === 'selesai' ? '✅ Selesai' : '⏳ Belum selesai'}${t.deadline ? ' • Deadline: ' + t.deadline : ''}`;
+      meta.textContent = `${t.status === 'selesai' ? 'Selesai' : 'Belum selesai'}${t.deadline ? ' • Deadline: ' + t.deadline : ''}`;
       info.appendChild(title);
       info.appendChild(meta);
       const btns = document.createElement('div');
