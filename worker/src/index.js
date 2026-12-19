@@ -274,6 +274,19 @@ const AGENT_TOOLS = [
         required: ['pesan', 'waktu_wib']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'cari_file',
+      description: 'Mencari file yang tersimpan di Cloudinary dan mengirimkan preview/link-nya ke pengguna.',
+      parameters: {
+        type: 'object',
+        properties: {
+          kata_kunci: { type: 'string', description: 'Kata kunci nama file yang dicari (kosongkan untuk melihat 5 file terbaru)' }
+        }
+      }
+    }
   }
 ];
 
@@ -344,6 +357,27 @@ async function executeTool(name, args, env, state) {
     reminders.push(rem);
     await fsSet(env, 'reminders', reminders);
     return JSON.stringify({ ok: true, reminder: rem });
+  }
+  if (name === 'cari_file') {
+    const q = (args.kata_kunci || '').trim().toLowerCase();
+    const files = await fsGet(env, 'files', []);
+    const matched = (q ? files.filter(f => (f.nama || '').toLowerCase().includes(q)) : files).slice(0, 5);
+    if (matched.length === 0) {
+      return JSON.stringify({ ok: false, message: 'File tidak ditemukan.' });
+    }
+    if (state.fromTelegram && env.TELEGRAM_BOT_TOKEN && state.chatId) {
+      for (const f of matched) {
+        const isImg = /\.(jpg|jpeg|png|webp|gif)$/i.test(f.nama || '') || (f.url || '').includes('/image/upload/');
+        const method = isImg ? 'sendPhoto' : 'sendDocument';
+        const field = isImg ? 'photo' : 'document';
+        await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: state.chatId, [field]: f.url, caption: `${f.nama}\n${f.url}` })
+        });
+      }
+    }
+    return JSON.stringify({ ok: true, files: matched });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
@@ -606,7 +640,7 @@ export default {
         }
         messages.push({ role: 'user', content: text });
 
-        const state = { savedTask: null, savedSkill: null, chatId: env.TELEGRAM_CHAT_ID || '' };
+        const state = { savedTask: null, savedSkill: null, chatId, fromTelegram: true };
         let reply = '';
         for (let step = 0; step < 3; step++) {
           const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
@@ -693,7 +727,7 @@ export default {
         }
         messages.push({ role: 'user', content: text });
 
-        const state = { savedTask: null, savedSkill: null, chatId: env.TELEGRAM_CHAT_ID || '' };
+        const state = { savedTask: null, savedSkill: null, chatId, fromTelegram: true };
         let reply = '';
         for (let step = 0; step < 3; step++) {
           const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
