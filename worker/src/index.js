@@ -407,13 +407,27 @@ export default {
       if (path === '/telegram' && request.method === 'POST') {
         const update = await request.json().catch(() => ({}));
         const msg = update.message;
-        if (!msg || !msg.text || !msg.chat?.id) return jsonRes({ ok: true });
+        if (!msg || !msg.chat?.id || (!msg.text && !msg.document)) return jsonRes({ ok: true });
 
         const chatId = String(msg.chat.id);
-        const text = msg.text.trim();
+        let text = (msg.text || msg.caption || '').trim();
         if (env.TELEGRAM_CHAT_ID && chatId !== String(env.TELEGRAM_CHAT_ID)) {
           return jsonRes({ ok: true });
         }
+
+        if (msg.document && env.TELEGRAM_BOT_TOKEN) {
+          const fRes = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getFile?file_id=${msg.document.file_id}`);
+          const fData = await fRes.json().catch(() => ({}));
+          const filePath = fData?.result?.file_path;
+          if (filePath) {
+            const dlRes = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`);
+            const rawText = await dlRes.text();
+            const snippet = rawText.slice(0, 12000);
+            const promptText = text || 'Tolong baca dan buatkan ringkasan yang rapi dari file ini.';
+            text = `[File: ${msg.document.file_name || 'dokumen'}]\n\n${snippet}\n\n${promptText}`;
+          }
+        }
+        if (!text) return jsonRes({ ok: true });
 
         const sendTg = async (replyText) => {
           if (!env.TELEGRAM_BOT_TOKEN) return;
