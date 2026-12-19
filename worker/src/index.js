@@ -5,6 +5,48 @@ const CORS_HEADERS = {
 };
 
 const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile'];
+const GROQ_VISION_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.2-11b-vision-preview'];
+
+function arrayBufferToBase64(buffer) {
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+async function callGroqVision(env, promptText, imageDataUrl) {
+  let lastErr = 'Error vision tidak diketahui.';
+  for (const model of GROQ_VISION_MODELS) {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${env.GROQ_API_KEY}`
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: promptText },
+            { type: 'image_url', image_url: { url: imageDataUrl } }
+          ]
+        }],
+        temperature: 0.4
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.choices?.[0]?.message?.content) {
+      return { content: data.choices[0].message.content };
+    }
+    lastErr = data?.error?.message || `HTTP ${res.status}`;
+    if (res.status === 429) continue;
+    return { error: 'Error Groq Vision: ' + lastErr };
+  }
+  return { error: 'Error Groq Vision: ' + lastErr };
+}
 
 function jsonRes(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -407,12 +449,31 @@ export default {
       if (path === '/telegram' && request.method === 'POST') {
         const update = await request.json().catch(() => ({}));
         const msg = update.message;
-        if (!msg || !msg.chat?.id || (!msg.text && !msg.document)) return jsonRes({ ok: true });
+        if (!msg || !msg.chat?.id || (!msg.text && !msg.document && !msg.photo)) return jsonRes({ ok: true });
 
         const chatId = String(msg.chat.id);
         let text = (msg.text || msg.caption || '').trim();
         if (env.TELEGRAM_CHAT_ID && chatId !== String(env.TELEGRAM_CHAT_ID)) {
           return jsonRes({ ok: true });
+        }
+
+        if (msg.photo && msg.photo.length > 0 && env.TELEGRAM_BOT_TOKEN) {
+          const bestPhoto = msg.photo[msg.photo.length - 1];
+          const fRes = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getFile?file_id=${bestPhoto.file_id}`);
+          const fData = await fRes.json().catch(() => ({}));
+          const filePath = fData?.result?.file_path;
+          if (filePath) {
+            const dlRes = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`);
+            const b64 = arrayBufferToBase64(await dlRes.arrayBuffer());
+            const vRes = await callGroqVision(env, text || 'Tolong analisis gambar ini. Jika ada teks, struk, atau QR code, baca dan jelaskan isinya dengan rapi dalam bahasa Indonesia.', `data:image/jpeg;base64,${b64}`);
+            const replyText = vRes.content || ('Maaf, gagal membaca gambar: ' + vRes.error);
+            await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ chat_id: chatId, text: replyText })
+            });
+            return jsonRes({ ok: true });
+          }
         }
 
         if (msg.document && env.TELEGRAM_BOT_TOKEN) {
@@ -525,9 +586,9 @@ export default {
       }
 
       if (path === '/chat' && request.method === 'POST') {
-        const { message, skill_id, session_id } = await request.json();
+        const { message, skill_id, session_id, image_url } = await request.json();
         const text = (message || '').trim();
-        if (!text) return jsonRes({ error: 'Pesan kosong.' });
+        if (!text && !image_url) return jsonRes({ error: 'Pesan kosong.' });
 
         const [skills, sessions, notes] = await Promise.all([
           ensureSkills(env),
@@ -537,6 +598,18 @@ export default {
         const activeSkill = skills.find(s => s.id === skill_id) || skills[0];
         const sessionIdx = Math.max(0, sessions.findIndex(s => s.id === session_id));
         const memory = sessions[sessionIdx].messages || [];
+
+        if (image_url) {
+          const vRes = await callGroqVision(env, text || 'Tolong analisis gambar ini. Jika ada teks, struk, atau QR code, baca dan jelaskan isinya.', image_url);
+          if (vRes.error) return jsonRes({ error: vRes.error });
+          const reply = vRes.content;
+          memory.push({ role: 'user', content: text || '[Mengirim Gambar]', skill: activeSkill.nama, waktu: nowWIB() });
+          memory.push({ role: 'assistant', content: reply, skill: activeSkill.nama, waktu: nowWIB() });
+          sessions[sessionIdx].messages = memory;
+          sessions[sessionIdx].updated_at = nowWIB();
+          await fsSet(env, 'sessions', sessions);
+          return jsonRes({ reply, memory, sessions: sessionsSummary(sessions), active_session_id: sessions[sessionIdx].id });
+        }
 
         let systemPrompt = activeSkill.instruksi + '\n\n[GAYA KOMUNIKASI]: Bersikaplah ramah, hangat, peduli, intuitif, dan gunakan bahasa Indonesia yang mudah dipahami.';
         if (notes.length > 0) {

@@ -219,7 +219,7 @@
     <div id="chat"></div>
     <footer>
       <div class="input-wrap">
-        <input id="fileInput" type="file" accept=".txt,.md,.csv,.json,.js,.html,.php,.log" style="display:none" onchange="handleFileUpload(event)" />
+        <input id="fileInput" type="file" accept=".txt,.md,.csv,.json,.js,.html,.php,.log,image/*" style="display:none" onchange="handleFileUpload(event)" />
         <button class="secondary btn-icon" onclick="document.getElementById('fileInput').click()" title="Unggah &amp; Ringkas File">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
         </button>
@@ -501,16 +501,22 @@
     const file = event.target.files[0];
     event.target.value = '';
     if (!file) return;
+    if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = () => sendMessage(reader.result, `[Gambar: ${file.name}] Tolong analisis gambar ini.`);
+      reader.readAsDataURL(file);
+      return;
+    }
     const raw = await file.text();
     const snippet = raw.slice(0, 12000);
     msgInput.value = `[File: ${file.name}]\n\n${snippet}\n\nTolong baca dan buatkan ringkasan yang rapi dari file di atas.`;
     sendMessage();
   }
 
-  async function sendMessage() {
-    const text = msgInput.value.trim();
-    if (!text) return;
-    msgInput.value = '';
+  async function sendMessage(imageUrl = null, overrideText = null) {
+    const text = (overrideText !== null ? overrideText : msgInput.value).trim();
+    if (!text && !imageUrl) return;
+    if (overrideText === null) msgInput.value = '';
     sendBtn.disabled = true;
     sendBtn.textContent = '...';
 
@@ -532,7 +538,7 @@
     try {
       const data = await apiFetch('/chat', {
         method: 'POST',
-        body: JSON.stringify({ message: text, skill_id: skillSelect.value, session_id: activeSessionId })
+        body: JSON.stringify({ message: text, skill_id: skillSelect.value, session_id: activeSessionId, ...(imageUrl ? { image_url: imageUrl } : {}) })
       });
       if (data.error) {
         typingDiv.remove();
