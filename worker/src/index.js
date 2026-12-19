@@ -314,10 +314,16 @@ export default {
 
         const sendTg = async (replyText) => {
           if (!env.TELEGRAM_BOT_TOKEN) return;
+          const htmlText = replyText
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+            .replace(/`([^`]+)`/g, '<code>$1</code>');
           await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chat_id: chatId, text: replyText })
+            body: JSON.stringify({ chat_id: chatId, text: htmlText, parse_mode: 'HTML' })
           });
         };
 
