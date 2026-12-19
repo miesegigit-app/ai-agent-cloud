@@ -287,6 +287,20 @@ const AGENT_TOOLS = [
         }
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'hapus_file',
+      description: 'Menghapus file yang tersimpan berdasarkan ID atau kata kunci nama file.',
+      parameters: {
+        type: 'object',
+        properties: {
+          kata_kunci: { type: 'string', description: 'ID atau kata kunci nama file yang ingin dihapus' }
+        },
+        required: ['kata_kunci']
+      }
+    }
   }
 ];
 
@@ -378,6 +392,16 @@ async function executeTool(name, args, env, state) {
       }
     }
     return JSON.stringify({ ok: true, files: matched });
+  }
+  if (name === 'hapus_file') {
+    const q = (args.kata_kunci || '').trim().toLowerCase();
+    if (!q) return JSON.stringify({ ok: false, message: 'Kata kunci wajib diisi.' });
+    let files = await fsGet(env, 'files', []);
+    const target = files.find(f => String(f.id).toLowerCase() === q || (f.nama || '').toLowerCase().includes(q));
+    if (!target) return JSON.stringify({ ok: false, message: 'File tidak ditemukan.' });
+    files = files.filter(f => f.id !== target.id);
+    await fsSet(env, 'files', files);
+    return JSON.stringify({ ok: true, deleted: target.nama });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
