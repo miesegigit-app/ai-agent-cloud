@@ -301,6 +301,106 @@ export default {
         return jsonRes({ ok: true });
       }
 
+      if (path === '/telegram' && request.method === 'POST') {
+        const update = await request.json().catch(() => ({}));
+        const msg = update.message;
+        if (!msg || !msg.text || !msg.chat?.id) return jsonRes({ ok: true });
+
+        const chatId = String(msg.chat.id);
+        const text = msg.text.trim();
+        if (env.TELEGRAM_CHAT_ID && chatId !== String(env.TELEGRAM_CHAT_ID)) {
+          return jsonRes({ ok: true });
+        }
+
+        const sendTg = async (replyText) => {
+          if (!env.TELEGRAM_BOT_TOKEN) return;
+          await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: chatId, text: replyText })
+          });
+        };
+
+        if (text === '/start' || text === '/id') {
+          await sendTg(`Halo! Saya Agen AI Cloud Anda.\nChat ID Anda: ${chatId}\nSilakan langsung ketik pesan atau perintah apa saja!`);
+          return jsonRes({ ok: true });
+        }
+
+        const [skills, sessions, notes] = await Promise.all([
+          ensureSkills(env),
+          ensureSessions(env),
+          fsGet(env, 'notes', [])
+        ]);
+        const activeSkill = skills[0];
+        const tgSessionId = 'tg_' + chatId;
+        let sessionIdx = sessions.findIndex(s => s.id === tgSessionId);
+        if (sessionIdx === -1) {
+          sessions.unshift({ id: tgSessionId, title: 'Telegram Chat', updated_at: nowWIB(), messages: [] });
+          sessionIdx = 0;
+        }
+        const memory = sessions[sessionIdx].messages || [];
+
+        let systemPrompt = activeSkill.instruksi + '\n\n[GAYA KOMUNIKASI]: Bersikaplah ramah, hangat, peduli, intuitif, dan gunakan bahasa Indonesia yang mudah dipahami.';
+        if (notes.length > 0) {
+          systemPrompt += '\n\n[MEMORI PERMANEN PENGGUNA]:\n' + notes.map(n => '- ' + n.isi).join('\n');
+        }
+
+        const messages = [{ role: 'system', content: systemPrompt }];
+        for (const item of memory.slice(-10)) {
+          messages.push({ role: item.role === 'user' ? 'user' : 'assistant', content: item.content });
+        }
+        messages.push({ role: 'user', content: text });
+
+        const state = { savedTask: null };
+        let reply = '';
+        for (let step = 0; step < 3; step++) {
+          const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
+          if (res.error) { await sendTg('Maaf, terjadi kendala: ' + res.error); return jsonRes({ ok: true }); }
+          const msgObj = res.message || {};
+          const toolCalls = msgObj.tool_calls || [];
+          if (toolCalls.length === 0) { reply = res.content || ''; break; }
+          messages.push(msgObj);
+          for (const tc of toolCalls) {
+            let args = {};
+            try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
+            const toolOut = await executeTool(tc.function?.name, args, env, state);
+            messages.push({ role: 'tool', tool_call_id: tc.id || `call_${step}`, name: tc.function?.name, content: toolOut });
+          }
+        }
+        if (!reply) {
+          const finalRes = await callGroq(env, messages, 0.7, null);
+          reply = finalRes.content || finalRes.error || 'Maaf, tidak ada respons.';
+        }
+
+        // Auto-memory
+        const extPrompt = `Analisis pesan pengguna: "${text}".\nCatatan yang sudah ada:\n${notes.map(n => '- ' + n.isi).join('\n')}\nBalas HANYA JSON valid: {"new_memory": "..."} (kosongkan "" jika tidak ada fakta/preferensi permanen baru).`;
+        const extRes = await callGroq(env, [
+          { role: 'system', content: 'Ekstraktor memori permanen. Balas HANYA 1 objek JSON valid.' },
+          { role: 'user', content: extPrompt }
+        ], 0.1, null);
+        if (!extRes.error && extRes.content) {
+          const m = extRes.content.match(/\{[\s\S]*\}/);
+          if (m) {
+            try {
+              const cand = (JSON.parse(m[0]).new_memory || '').trim();
+              if (cand && !notes.some(n => (n.isi || '').toLowerCase() === cand.toLowerCase())) {
+                notes.push({ id: Date.now(), isi: cand, waktu: nowWIB() });
+                await fsSet(env, 'notes', notes);
+              }
+            } catch {}
+          }
+        }
+
+        memory.push({ role: 'user', content: text, skill: 'Telegram', waktu: nowWIB() });
+        memory.push({ role: 'assistant', content: reply, skill: 'Telegram', waktu: nowWIB() });
+        sessions[sessionIdx].messages = memory;
+        sessions[sessionIdx].updated_at = nowWIB();
+        await fsSet(env, 'sessions', sessions);
+
+        await sendTg(reply);
+        return jsonRes({ ok: true });
+      }
+
       if (path === '/chat' && request.method === 'POST') {
         const { message, skill_id, session_id } = await request.json();
         const text = (message || '').trim();
