@@ -5,7 +5,7 @@ const CORS_HEADERS = {
 };
 
 const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile'];
-const GROQ_VISION_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.2-11b-vision-preview'];
+const GROQ_VISION_MODELS = ['llama-3.2-90b-vision-preview', 'llama-3.2-11b-vision-preview', 'meta-llama/llama-4-scout-17b-16e-instruct'];
 
 function arrayBufferToBase64(buffer) {
   let binary = '';
@@ -42,7 +42,7 @@ async function callGroqVision(env, promptText, imageDataUrl) {
       return { content: data.choices[0].message.content };
     }
     lastErr = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status === 429) continue;
+    if (res.status === 429 || res.status === 404 || res.status === 400) continue;
     return { error: 'Error Groq Vision: ' + lastErr };
   }
   return { error: 'Error Groq Vision: ' + lastErr };
