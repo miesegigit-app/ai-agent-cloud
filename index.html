@@ -298,6 +298,7 @@
     </div>
     <input id="cloudFileInput" type="file" style="display:none" onchange="uploadCloudFile(event)" />
     <button onclick="document.getElementById('cloudFileInput').click()">+ Simpan File Baru</button>
+    <input id="fileSearchInput" type="text" placeholder="Cari nama file..." oninput="renderFiles(cachedFiles)" />
     <div id="filesList"></div>
   </div>
 </div>
@@ -778,15 +779,22 @@
   }
   function renderFiles(files) {
     const listEl = document.getElementById('filesList');
+    const q = (document.getElementById('fileSearchInput')?.value || '').trim().toLowerCase();
+    const filtered = (files || []).filter(f => !q || (f.nama || '').toLowerCase().includes(q));
     listEl.innerHTML = '';
-    if (!files || files.length === 0) {
-      listEl.innerHTML = '<div style="color:#94a3b8;font-size:13px;text-align:center;padding:16px 0;">Belum ada file tersimpan.</div>';
+    if (filtered.length === 0) {
+      listEl.innerHTML = '<div style="color:#94a3b8;font-size:13px;text-align:center;padding:16px 0;">Tidak ada file ditemukan.</div>';
       return;
     }
-    files.forEach(f => {
+    filtered.forEach(f => {
       const row = document.createElement('div');
       row.className = 'note-item';
-      row.innerHTML = `<div style="flex:1;min-width:0;"><div class="note-text" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;"></div><div class="note-time"></div></div>`;
+      row.style.alignItems = 'center';
+      const isImg = /\.(jpg|jpeg|png|webp|gif)$/i.test(f.nama || '') || (f.url || '').includes('/image/upload/');
+      const thumb = isImg
+        ? `<img src="${f.url}" alt="" style="width:40px;height:40px;object-fit:cover;border-radius:6px;flex-shrink:0;border:1px solid #334155;" />`
+        : `<div style="width:40px;height:40px;border-radius:6px;background:#1e293b;display:flex;align-items:center;justify-content:center;font-size:11px;color:#94a3b8;flex-shrink:0;">FILE</div>`;
+      row.innerHTML = `${thumb}<div style="flex:1;min-width:0;"><div class="note-text" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div><div class="note-time"></div></div>`;
       row.querySelector('.note-text').textContent = f.nama || 'File';
       row.querySelector('.note-time').textContent = f.waktu || '';
       const btns = document.createElement('div');
