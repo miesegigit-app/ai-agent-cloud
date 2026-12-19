@@ -508,8 +508,17 @@
       } else {
         text.textContent = item.content;
       }
-      div.appendChild(meta);
-      div.appendChild(text);
+      if (item.image_url) {
+        const img = document.createElement('img');
+        img.src = item.image_url;
+        img.style.cssText = 'max-width:220px;border-radius:10px;margin-top:6px;display:block;border:1px solid rgba(255,255,255,0.15);';
+        div.appendChild(meta);
+        div.appendChild(text);
+        div.appendChild(img);
+      } else {
+        div.appendChild(meta);
+        div.appendChild(text);
+      }
       chatEl.appendChild(div);
     });
     chatEl.scrollTop = chatEl.scrollHeight;
@@ -808,6 +817,7 @@
       delBtn.style.cssText = 'padding:4px 8px;font-size:12px;';
       delBtn.textContent = 'Hapus';
       delBtn.onclick = async () => {
+        if (!confirm(`Hapus file "${f.nama || 'ini'}"?`)) return;
         const data = await apiFetch('/files', { method: 'DELETE', body: JSON.stringify({ id: f.id }) });
         if (!data.error) { cachedFiles = data.files || []; renderFiles(cachedFiles); }
       };
