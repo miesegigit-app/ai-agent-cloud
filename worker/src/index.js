@@ -202,6 +202,10 @@ export default {
     const path = url.pathname;
 
     try {
+      if (path === '/' && request.method === 'GET') {
+        return Response.redirect('https://miesegigit-app.github.io/ai-agent-cloud/', 302);
+      }
+
       if (path === '/load' && request.method === 'GET') {
         const [skills, sessions, notes, tasks] = await Promise.all([
           ensureSkills(env),
