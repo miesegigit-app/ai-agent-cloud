@@ -13,6 +13,26 @@ function jsonRes(data, status = 200) {
   });
 }
 
+async function verifyAllowedUser(request, env) {
+  if (!env.ALLOWED_EMAIL) return { ok: true };
+  const authHeader = request.headers.get('Authorization') || '';
+  const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!idToken) return { ok: false, error: 'Silakan login dengan Google terlebih dahulu.' };
+
+  const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_API_KEY}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken })
+  });
+  if (!res.ok) return { ok: false, error: 'Sesi login tidak valid.' };
+  const data = await res.json();
+  const email = (data?.users?.[0]?.email || '').toLowerCase();
+  if (!email || email !== env.ALLOWED_EMAIL.toLowerCase()) {
+    return { ok: false, error: 'Akses ditolak: akun Google ini tidak diizinkan.' };
+  }
+  return { ok: true, email };
+}
+
 function nowWIB() {
   const d = new Date(Date.now() + 7 * 3600 * 1000);
   return d.toISOString().slice(0, 16).replace('T', ' ');
@@ -263,6 +283,13 @@ export default {
     try {
       if (path === '/' && request.method === 'GET') {
         return Response.redirect('https://miesegigit-app.github.io/ai-agent-cloud/', 302);
+      }
+
+      if (path !== '/telegram') {
+        const authCheck = await verifyAllowedUser(request, env);
+        if (!authCheck.ok) {
+          return jsonRes({ error: authCheck.error }, 403);
+        }
       }
 
       if (path === '/load' && request.method === 'GET') {

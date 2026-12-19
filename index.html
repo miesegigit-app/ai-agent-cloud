@@ -326,11 +326,25 @@
   let activeSessionId = '';
 
   async function apiFetch(path, options = {}) {
+    const user = auth.currentUser;
+    const token = user ? await user.getIdToken() : '';
     const res = await fetch(API_BASE + path, {
       ...options,
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': 'Bearer ' + token } : {}),
+        ...(options.headers || {})
+      }
     });
-    return res.json();
+    const data = await res.json();
+    if (res.status === 403 && data.error) {
+      const el = document.getElementById('authError');
+      el.style.display = 'block';
+      el.textContent = data.error;
+      await auth.signOut();
+      throw new Error(data.error);
+    }
+    return data;
   }
 
   async function loadData(sessionId = '') {
