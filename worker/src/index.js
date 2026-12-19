@@ -326,6 +326,23 @@ export default {
         }
       }
 
+      if (path === '/profile') {
+        if (request.method === 'GET') {
+          const profile = await fsGet(env, 'profile', { nama_ktp: '', no_hp: '', email: '' });
+          return jsonRes({ ok: true, profile });
+        }
+        if (request.method === 'POST') {
+          const body = await request.json();
+          const profile = {
+            nama_ktp: (body.nama_ktp || '').trim(),
+            no_hp: (body.no_hp || '').trim(),
+            email: (body.email || '').trim()
+          };
+          await fsSet(env, 'profile', profile);
+          return jsonRes({ ok: true, profile });
+        }
+      }
+
       if (path === '/notes' && request.method === 'DELETE') {
         const { id } = await request.json();
         let notes = await fsGet(env, 'notes', []);

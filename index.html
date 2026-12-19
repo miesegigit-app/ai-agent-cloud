@@ -159,7 +159,7 @@
     .hint { max-width: 840px; margin: 8px auto 0; font-size: 12px; color: var(--text-muted); }
     .hint code { background: rgba(15, 23, 42, 0.9); padding: 2px 6px; border-radius: 5px; color: #38bdf8; border: 1px solid var(--border-subtle); }
 
-    #modal, #notesModal, #tasksModal, #apiModal { display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    #modal, #notesModal, #tasksModal, #apiModal, #profileModal { display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
     .modal-box { background: #131c31; border: 1px solid var(--border-subtle); border-radius: 16px; padding: 20px; width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 12px; max-height: 85vh; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5); animation: modalIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
     .modal-box h2 { margin: 0; font-size: 16px; }
     #notesList, #tasksList, #skillsManageList { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; max-height: 55vh; }
@@ -179,6 +179,7 @@
     <select id="skillSelect"></select>
     <button class="secondary" onclick="toggleTasksModal(true)">Tugas</button>
     <button class="secondary" onclick="toggleNotesModal(true)">Memori</button>
+    <button class="secondary" onclick="toggleProfileModal(true)">Profil</button>
     <button class="secondary" onclick="toggleModal(true)">+ Skill</button>
     <button class="secondary" onclick="toggleApiModal(true)" title="Atur URL Worker">⚙️</button>
     <button class="danger" onclick="clearChat()">Reset</button>
@@ -260,6 +261,20 @@
     </div>
     <input id="apiUrlInput" type="url" placeholder="https://ai-agent-cloud.<subdomain>.workers.dev" />
     <button onclick="saveApiUrl()">Simpan &amp; Muat Ulang</button>
+  </div>
+</div>
+
+<div id="profileModal">
+  <div class="modal-box">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2>Profil Booking (Privat)</h2>
+      <button class="secondary" onclick="toggleProfileModal(false)">Tutup</button>
+    </div>
+    <div style="font-size:12px; color:#94a3b8; line-height:1.4;">Data ini disimpan terpisah di Firestore dan <b>tidak</b> dikirim ke prompt AI. Jangan pernah isi PIN, password, atau CVV.</div>
+    <input id="profNama" type="text" placeholder="Nama lengkap sesuai KTP" />
+    <input id="profHp" type="text" placeholder="No. HP / WhatsApp" />
+    <input id="profEmail" type="email" placeholder="Email" />
+    <button onclick="saveProfile()">Simpan Profil</button>
   </div>
 </div>
 
@@ -657,6 +672,30 @@
   function toggleApiModal(show) {
     document.getElementById('apiModal').style.display = show ? 'flex' : 'none';
     if (show) document.getElementById('apiUrlInput').value = API_BASE;
+  }
+  async function toggleProfileModal(show) {
+    document.getElementById('profileModal').style.display = show ? 'flex' : 'none';
+    if (show) {
+      const data = await apiFetch('/profile');
+      if (data.profile) {
+        document.getElementById('profNama').value = data.profile.nama_ktp || '';
+        document.getElementById('profHp').value = data.profile.no_hp || '';
+        document.getElementById('profEmail').value = data.profile.email || '';
+      }
+    }
+  }
+  async function saveProfile() {
+    const nama_ktp = document.getElementById('profNama').value.trim();
+    const no_hp = document.getElementById('profHp').value.trim();
+    const email = document.getElementById('profEmail').value.trim();
+    const data = await apiFetch('/profile', {
+      method: 'POST',
+      body: JSON.stringify({ nama_ktp, no_hp, email })
+    });
+    if (data.ok) {
+      alert('Profil booking berhasil disimpan secara privat!');
+      toggleProfileModal(false);
+    }
   }
   function saveApiUrl() {
     const val = document.getElementById('apiUrlInput').value.trim().replace(/\/+$/, '');
