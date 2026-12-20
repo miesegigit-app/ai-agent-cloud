@@ -200,7 +200,7 @@
     <h1>Agen AI Cloud</h1>
   </div>
   <div class="controls">
-    <select id="skillSelect"></select>
+    <select id="skillSelect" style="display:none;"></select>
     <button class="secondary" onclick="toggleTasksModal(true)">Tugas</button>
     <button class="secondary" onclick="toggleNotesModal(true)">Memori</button>
     <button class="secondary" onclick="toggleFilesModal(true)">File</button>
@@ -237,7 +237,7 @@
         <textarea id="msgInput" rows="1" placeholder="Ceritakan sesuatu, tanya apa saja, atau minta dibuatkan skill/tugas..." style="flex:1;padding:10px 14px;resize:none;max-height:140px;line-height:1.45;" oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage();}"></textarea>
         <button id="sendBtn" onclick="sendMessage()">Kirim</button>
       </div>
-      <div class="hint">24/7 Cloudflare Worker + Firestore &bull; Auto-memori &amp; tool tugas aktif.</div>
+      <div class="hint">1 Asisten Utama &bull; Otomatis memanggil keahlian anak buah (Skills) sesuai kebutuhan.</div>
     </footer>
   </div>
 </div>
