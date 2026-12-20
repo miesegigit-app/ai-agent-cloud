@@ -350,11 +350,11 @@ const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'atur_lokasi_sholat',
-      description: 'Mengatur kota lokasi pengguna untuk pengingat waktu sholat dinamis (metode Kemenag RI).',
+      description: 'Mengatur kota lokasi pengguna dan OTOMATIS mengambil jadwal sholat resmi Kemenag RI hari ini. Selalu panggil tool ini saat pengguna menyebut lokasi/kota untuk pengingat sholat, jangan pernah minta jadwal manual ke pengguna.',
       parameters: {
         type: 'object',
         properties: {
-          kota: { type: 'string', description: 'Nama kota/kabupaten di Indonesia (misal: Bandung, Surabaya, Jakarta)' }
+          kota: { type: 'string', description: 'Nama kota atau kabupaten di Indonesia (contoh: Garut, Bandung, Surabaya, Jakarta)' }
         },
         required: ['kota']
       }
