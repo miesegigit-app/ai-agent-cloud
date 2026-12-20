@@ -1147,7 +1147,7 @@ export default {
         }
         const memory = sessions[sessionIdx].messages || [];
 
-        let systemPrompt = activeSkill.instruksi + '\n\n[GAYA KOMUNIKASI]: Bersikaplah ramah, hangat, peduli, intuitif, dan gunakan bahasa Indonesia yang mudah dipahami.';
+        let systemPrompt = activeSkill.instruksi + '\n\n[PERAN MANAJER]: Kamu adalah 1 Asisten Utama (Manajer). Jika pengguna meminta tugas spesifik, cek [KATALOG SKILL TERSEDIA] dan panggil tool ambil_skill untuk mendelegasikannya. Jika belum ada skill yang cocok di katalog, otomatis buat skill baru dengan tool buat_skill lalu langsung kerjakan.';
         if (skills.length > 1) {
           systemPrompt += '\n\n[KATALOG SKILL TERSEDIA - panggil tool ambil_skill(nama_atau_id) jika butuh keahlian khusus]:\n' + skills.map(s => `- ${s.nama}: ${s.deskripsi || '-'}`).join('\n');
         }
@@ -1245,7 +1245,7 @@ export default {
           return jsonRes({ reply, memory, sessions: sessionsSummary(sessions), active_session_id: sessions[sessionIdx].id });
         }
 
-        let systemPrompt = activeSkill.instruksi + '\n\n[GAYA KOMUNIKASI]: Bersikaplah ramah, hangat, peduli, intuitif, dan gunakan bahasa Indonesia yang mudah dipahami.';
+        let systemPrompt = activeSkill.instruksi + '\n\n[PERAN MANAJER]: Kamu adalah 1 Asisten Utama (Manajer). Jika pengguna meminta tugas spesifik, cek [KATALOG SKILL TERSEDIA] dan panggil tool ambil_skill untuk mendelegasikannya. Jika belum ada skill yang cocok di katalog, otomatis buat skill baru dengan tool buat_skill lalu langsung kerjakan.';
         if (skills.length > 1) {
           systemPrompt += '\n\n[KATALOG SKILL TERSEDIA - panggil tool ambil_skill(nama_atau_id) jika butuh keahlian khusus]:\n' + skills.map(s => `- ${s.nama}: ${s.deskripsi || '-'}`).join('\n');
         }
