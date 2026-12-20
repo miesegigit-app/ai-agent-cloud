@@ -132,6 +132,14 @@ function nowWIB() {
   return d.toISOString().slice(0, 16).replace('T', ' ');
 }
 
+async function addLog(env, action, detail) {
+  try {
+    const logs = await fsGet(env, 'logs', []);
+    logs.unshift({ waktu: nowWIB(), action, detail: String(detail || '').slice(0, 120) });
+    await fsSet(env, 'logs', logs.slice(0, 50));
+  } catch {}
+}
+
 async function fetchPrayerTimes(loc) {
   const d = new Date(Date.now() + 7 * 3600 * 1000);
   const dd = String(d.getUTCDate()).padStart(2, '0');
@@ -556,6 +564,36 @@ const AGENT_TOOLS = [
         required: ['target']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'simpan_pengetahuan',
+      description: 'Menyimpan ringkasan artikel, dokumen, atau pengetahuan penting ke Knowledge Base Firestore agar bisa dicari lagi nanti.',
+      parameters: {
+        type: 'object',
+        properties: {
+          judul: { type: 'string', description: 'Judul singkat pengetahuan/dokumen' },
+          ringkasan: { type: 'string', description: 'Isi ringkasan atau poin penting' },
+          sumber: { type: 'string', description: 'Sumber/URL/nama file (opsional)' }
+        },
+        required: ['judul', 'ringkasan']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'cari_pengetahuan',
+      description: 'Mencari catatan atau ringkasan dokumen yang pernah disimpan di Knowledge Base Firestore.',
+      parameters: {
+        type: 'object',
+        properties: {
+          kata_kunci: { type: 'string', description: 'Kata kunci yang dicari' }
+        },
+        required: ['kata_kunci']
+      }
+    }
   }
 ];
 
@@ -792,6 +830,21 @@ async function executeTool(name, args, env, state) {
     await fsSet(env, 'watchers', watchers);
     return JSON.stringify({ ok: true, remaining: watchers.length });
   }
+  if (name === 'simpan_pengetahuan') {
+    const judul = (args.judul || '').trim();
+    const ringkasan = (args.ringkasan || '').trim();
+    if (!judul || !ringkasan) return JSON.stringify({ ok: false, message: 'Judul dan ringkasan wajib diisi.' });
+    const kb = await fsGet(env, 'knowledge', []);
+    kb.unshift({ id: 'kb_' + Date.now(), judul, ringkasan, sumber: (args.sumber || '').trim(), waktu: nowWIB() });
+    await fsSet(env, 'knowledge', kb);
+    return JSON.stringify({ ok: true, saved: judul });
+  }
+  if (name === 'cari_pengetahuan') {
+    const q = (args.kata_kunci || '').trim().toLowerCase();
+    const kb = await fsGet(env, 'knowledge', []);
+    const matched = (q ? kb.filter(k => (k.judul || '').toLowerCase().includes(q) || (k.ringkasan || '').toLowerCase().includes(q)) : kb).slice(0, 5);
+    return JSON.stringify({ ok: true, results: matched });
+  }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
 
@@ -809,11 +862,33 @@ export default {
         return Response.redirect('https://miesegigit-app.github.io/ai-agent-cloud/', 302);
       }
 
-      if (path !== '/telegram') {
+      if (path !== '/telegram' && path !== '/webhook') {
         const authCheck = await verifyAllowedUser(request, env);
         if (!authCheck.ok) {
           return jsonRes({ error: authCheck.error }, 403);
         }
+      }
+
+      if (path === '/webhook' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        if (env.WEBHOOK_SECRET && body.secret !== env.WEBHOOK_SECRET) {
+          return jsonRes({ error: 'Unauthorized webhook' }, 403);
+        }
+        const source = body.source || 'Eksternal';
+        const msgText = (body.message || '').trim();
+        if (msgText && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+          await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `🔔 Webhook (${source}):\n${msgText}` })
+          });
+        }
+        await addLog(env, 'webhook', `${source}: ${msgText}`);
+        return jsonRes({ ok: true });
+      }
+
+      if (path === '/logs' && request.method === 'GET') {
+        return jsonRes({ ok: true, logs: await fsGet(env, 'logs', []) });
       }
 
       if (path === '/load' && request.method === 'GET') {
