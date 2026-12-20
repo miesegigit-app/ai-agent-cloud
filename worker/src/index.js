@@ -381,6 +381,20 @@ const AGENT_TOOLS = [
         required: ['target']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'cari_skill_github',
+      description: 'Mencari skill, prompt, atau AI agent populer di GitHub berdasarkan kata kunci (diurutkan dari stars terbanyak).',
+      parameters: {
+        type: 'object',
+        properties: {
+          kata_kunci: { type: 'string', description: 'Topik atau kebutuhan skill yang dicari (misal: seo, finance, coding, copywriting)' }
+        },
+        required: ['kata_kunci']
+      }
+    }
   }
 ];
 
@@ -512,6 +526,21 @@ async function executeTool(name, args, env, state) {
     );
     await fsSet(env, 'reminders', reminders);
     return JSON.stringify({ ok: true, deleted_count: before - reminders.length, remaining: reminders });
+  }
+  if (name === 'cari_skill_github') {
+    const q = (args.kata_kunci || '').trim();
+    if (!q) return JSON.stringify({ ok: false, message: 'Kata kunci wajib diisi.' });
+    const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q + ' ai skill OR prompt OR agent')}&sort=stars&order=desc&per_page=5`;
+    const res = await fetch(url, { headers: { 'User-Agent': 'ai-agent-cloud' } });
+    if (!res.ok) return JSON.stringify({ ok: false, message: 'Gagal mencari di GitHub.' });
+    const data = await res.json();
+    const items = (data.items || []).map(r => ({
+      nama: r.full_name,
+      stars: r.stargazers_count,
+      deskripsi: r.description || '-',
+      url: r.html_url
+    }));
+    return JSON.stringify({ ok: true, results: items });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
