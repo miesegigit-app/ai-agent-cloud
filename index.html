@@ -172,6 +172,7 @@
 
     .icon { width: 15px; height: 15px; vertical-align: -2px; flex-shrink: 0; }
     .btn-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+    .mic-active { background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%) !important; color: #fff !important; animation: dotBounce 1.2s infinite ease-in-out; }
     .google-btn { background: #ffffff; color: #1f2937; border: 1px solid #e2e8f0; padding: 11px 16px; font-size: 14px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,0.2); }
     .google-btn:hover:not(:disabled) { background: #f8fafc; box-shadow: 0 6px 18px rgba(255,255,255,0.15); filter: none; }
     #modal, #notesModal, #tasksModal, #apiModal, #profileModal, #filesModal { display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
@@ -224,6 +225,9 @@
         <input id="fileInput" type="file" accept=".txt,.md,.csv,.json,.js,.html,.php,.log,image/*" style="display:none" onchange="handleFileUpload(event)" />
         <button class="secondary btn-icon" onclick="document.getElementById('fileInput').click()" title="Unggah &amp; Ringkas File">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </button>
+        <button id="micBtn" class="secondary btn-icon" onclick="toggleVoiceInput()" title="Ketik dengan Suara">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
         </button>
         <input id="msgInput" type="text" placeholder="Ceritakan sesuatu, tanya apa saja, atau minta dibuatkan skill/tugas..." onkeydown="if(event.key==='Enter') sendMessage()" />
         <button id="sendBtn" onclick="sendMessage()">Kirim</button>
@@ -529,6 +533,32 @@
       chatEl.appendChild(div);
     });
     chatEl.scrollTop = chatEl.scrollHeight;
+  }
+
+  let recognition = null;
+  function toggleVoiceInput() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) return alert('Browser Anda belum mendukung fitur suara (gunakan Chrome/Edge).');
+    const micBtn = document.getElementById('micBtn');
+    if (recognition) {
+      recognition.stop();
+      return;
+    }
+    recognition = new SpeechRec();
+    recognition.lang = 'id-ID';
+    recognition.interimResults = false;
+    recognition.onstart = () => micBtn.classList.add('mic-active');
+    recognition.onresult = (e) => {
+      const transcript = e.results[0][0].transcript;
+      msgInput.value = (msgInput.value ? msgInput.value + ' ' : '') + transcript;
+      msgInput.focus();
+    };
+    recognition.onerror = () => {};
+    recognition.onend = () => {
+      micBtn.classList.remove('mic-active');
+      recognition = null;
+    };
+    recognition.start();
   }
 
   async function handleFileUpload(event) {
