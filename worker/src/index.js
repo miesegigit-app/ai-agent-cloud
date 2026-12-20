@@ -598,6 +598,7 @@ const AGENT_TOOLS = [
 ];
 
 async function executeTool(name, args, env, state) {
+  await addLog(env, 'tool:' + name, JSON.stringify(args));
   if (name === 'waktu_sekarang') {
     return JSON.stringify({ waktu_wib: nowWIB() });
   }
@@ -1186,22 +1187,24 @@ export default {
           reply = finalRes.content || finalRes.error || 'Maaf, tidak ada respons.';
         }
 
-        // Auto-memory
-        const extPrompt = `Analisis pesan pengguna: "${text}".\nCatatan yang sudah ada:\n${notes.map(n => '- ' + n.isi).join('\n')}\nBalas HANYA JSON valid: {"new_memory": "..."} (kosongkan "" jika tidak ada fakta/preferensi permanen baru).`;
-        const extRes = await callGroq(env, [
-          { role: 'system', content: 'Ekstraktor memori permanen. Balas HANYA 1 objek JSON valid.' },
-          { role: 'user', content: extPrompt }
-        ], 0.1, null);
-        if (!extRes.error && extRes.content) {
-          const m = extRes.content.match(/\{[\s\S]*\}/);
-          if (m) {
-            try {
-              const cand = (JSON.parse(m[0]).new_memory || '').trim();
-              if (cand && !notes.some(n => (n.isi || '').toLowerCase() === cand.toLowerCase())) {
-                notes.push({ id: Date.now(), isi: cand, waktu: nowWIB() });
-                await fsSet(env, 'notes', notes);
-              }
-            } catch {}
+        // Auto-memory (hemat kuota: lewati pesan singkat/basa-basi)
+        if (text.length >= 18 && !/^(oke|ok|siap|makasih|terima kasih|halo|hai|tes|test)$/i.test(text)) {
+          const extPrompt = `Analisis pesan pengguna: "${text}".\nCatatan yang sudah ada:\n${notes.map(n => '- ' + n.isi).join('\n')}\nBalas HANYA JSON valid: {"new_memory": "..."} (kosongkan "" jika tidak ada fakta/preferensi permanen baru).`;
+          const extRes = await callGroq(env, [
+            { role: 'system', content: 'Ekstraktor memori permanen. Balas HANYA 1 objek JSON valid.' },
+            { role: 'user', content: extPrompt }
+          ], 0.1, null);
+          if (!extRes.error && extRes.content) {
+            const m = extRes.content.match(/\{[\s\S]*\}/);
+            if (m) {
+              try {
+                const cand = (JSON.parse(m[0]).new_memory || '').trim();
+                if (cand && !notes.some(n => (n.isi || '').toLowerCase() === cand.toLowerCase())) {
+                  notes.push({ id: Date.now(), isi: cand, waktu: nowWIB() });
+                  await fsSet(env, 'notes', notes);
+                }
+              } catch {}
+            }
           }
         }
 
@@ -1288,25 +1291,27 @@ export default {
           reply = finalRes.content || '';
         }
 
-        // Auto-memory ringan
+        // Auto-memory ringan (hemat kuota: lewati pesan singkat/basa-basi)
         let savedMemory = null;
-        const extPrompt = `Analisis pesan pengguna: "${text}".\nCatatan yang sudah ada:\n${notes.map(n => '- ' + n.isi).join('\n')}\nBalas HANYA JSON valid: {"new_memory": "..."} (kosongkan "" jika tidak ada fakta/preferensi permanen baru).`;
-        const extRes = await callGroq(env, [
-          { role: 'system', content: 'Ekstraktor memori permanen. Balas HANYA 1 objek JSON valid.' },
-          { role: 'user', content: extPrompt }
-        ], 0.1, null);
-        if (!extRes.error && extRes.content) {
-          const m = extRes.content.match(/\{[\s\S]*\}/);
-          if (m) {
-            try {
-              const parsed = JSON.parse(m[0]);
-              const cand = (parsed.new_memory || '').trim();
-              if (cand && !notes.some(n => (n.isi || '').toLowerCase() === cand.toLowerCase())) {
-                notes.push({ id: Date.now(), isi: cand, waktu: nowWIB() });
-                await fsSet(env, 'notes', notes);
-                savedMemory = cand;
-              }
-            } catch {}
+        if (text.length >= 18 && !/^(oke|ok|siap|makasih|terima kasih|halo|hai|tes|test)$/i.test(text)) {
+          const extPrompt = `Analisis pesan pengguna: "${text}".\nCatatan yang sudah ada:\n${notes.map(n => '- ' + n.isi).join('\n')}\nBalas HANYA JSON valid: {"new_memory": "..."} (kosongkan "" jika tidak ada fakta/preferensi permanen baru).`;
+          const extRes = await callGroq(env, [
+            { role: 'system', content: 'Ekstraktor memori permanen. Balas HANYA 1 objek JSON valid.' },
+            { role: 'user', content: extPrompt }
+          ], 0.1, null);
+          if (!extRes.error && extRes.content) {
+            const m = extRes.content.match(/\{[\s\S]*\}/);
+            if (m) {
+              try {
+                const parsed = JSON.parse(m[0]);
+                const cand = (parsed.new_memory || '').trim();
+                if (cand && !notes.some(n => (n.isi || '').toLowerCase() === cand.toLowerCase())) {
+                  notes.push({ id: Date.now(), isi: cand, waktu: nowWIB() });
+                  await fsSet(env, 'notes', notes);
+                  savedMemory = cand;
+                }
+              } catch {}
+            }
           }
         }
 
