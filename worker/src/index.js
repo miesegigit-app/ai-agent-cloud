@@ -612,6 +612,20 @@ const AGENT_TOOLS = [
         required: ['tujuan', 'subjek', 'isi']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'cari_email',
+      description: 'Mencari dan membaca email di inbox Gmail pengguna berdasarkan kata kunci (misal: Midtrans, invoice, tagihan).',
+      parameters: {
+        type: 'object',
+        properties: {
+          kata_kunci: { type: 'string', description: 'Kata kunci pencarian email di Gmail' }
+        },
+        required: ['kata_kunci']
+      }
+    }
   }
 ];
 
@@ -896,6 +910,17 @@ async function executeTool(name, args, env, state) {
     });
     if (!res.ok) return JSON.stringify({ ok: false, message: `Gagal mengirim email (HTTP ${res.status}).` });
     return JSON.stringify({ ok: true, sent_to: to, subject });
+  }
+  if (name === 'cari_email') {
+    if (!env.GMAIL_WEBHOOK_URL) {
+      return JSON.stringify({ ok: false, message: 'GMAIL_WEBHOOK_URL belum disetel di Cloudflare Secret.' });
+    }
+    const q = (args.kata_kunci || '').trim();
+    if (!q) return JSON.stringify({ ok: false, message: 'Kata kunci wajib diisi.' });
+    const res = await fetch(`${env.GMAIL_WEBHOOK_URL}?q=${encodeURIComponent(q)}`);
+    if (!res.ok) return JSON.stringify({ ok: false, message: `Gagal mencari email (HTTP ${res.status}).` });
+    const data = await res.json().catch(() => ({ ok: false, message: 'Respon Apps Script bukan JSON (pastikan doGet sudah di-deploy).' }));
+    return JSON.stringify(data);
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
