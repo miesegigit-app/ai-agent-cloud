@@ -212,58 +212,97 @@ function sessionsSummary(sessions) {
   return sessions.map(s => ({ id: s.id, title: s.title || 'Chat Baru', updated_at: s.updated_at || '' }));
 }
 
-// --- Groq API + Fallback + Tool Use ---
-async function tryGroqModel(env, model, messages, temperature, tools) {
-  const body = { model, messages, temperature };
-  if (tools && tools.length > 0) {
-    body.tools = tools;
-    body.tool_choice = 'auto';
+// --- Groq + Multi-Provider Fallback (Groq -> Nvidia NIM -> OpenRouter -> Bytez) ---
+async function tryOpenAICompat(endpoint, apiKey, model, messages, temperature, tools) {
+  try {
+    const body = { model, messages, temperature };
+    if (tools && tools.length > 0) {
+      body.tools = tools;
+      body.tool_choice = 'auto';
+    }
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`
+      },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.choices?.[0]?.message) {
+      const msg = data.choices[0].message;
+      return { ok: true, content: msg.content || '', message: msg };
+    }
+    return { ok: false, status: res.status, error: data?.error?.message || `HTTP ${res.status}` };
+  } catch (e) {
+    return { ok: false, status: 500, error: e.message || 'Network error' };
   }
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${env.GROQ_API_KEY}`
-    },
-    body: JSON.stringify(body)
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.ok && data?.choices?.[0]?.message) {
-    const msg = data.choices[0].message;
-    return { ok: true, content: msg.content || '', message: msg };
-  }
-  return { ok: false, status: res.status, error: data?.error?.message || `HTTP ${res.status}` };
 }
 
 async function callGroq(env, messages, temperature = 0.7, tools = null) {
   let lastErr = 'Error tidak diketahui.';
-  for (const model of GROQ_MODELS) {
-    const r = await tryGroqModel(env, model, messages, temperature, tools);
-    if (r.ok) return { content: r.content, message: r.message };
-    if (r.status === 400 && tools) return callGroq(env, messages, temperature, null);
-    lastErr = r.error;
-    if (r.status === 429 || r.status === 404) continue;
-    return { error: 'Error Groq: ' + lastErr };
-  }
 
-  // Fallback dinamis: ambil semua model teks yang tersedia di akun Groq
-  const mRes = await fetch('https://api.groq.com/openai/v1/models', {
-    headers: { 'Authorization': `Bearer ${env.GROQ_API_KEY}` }
-  });
-  if (mRes.ok) {
-    const mData = await mRes.json().catch(() => ({}));
-    const extraModels = (mData.data || [])
-      .map(m => m.id)
-      .filter(id => id && !GROQ_MODELS.includes(id) && !/whisper|guard|tts|playai/i.test(id));
-    for (const model of extraModels) {
-      const r = await tryGroqModel(env, model, messages, temperature, tools);
+  // 1. Prioritas 1: Groq
+  if (env.GROQ_API_KEY) {
+    for (const model of GROQ_MODELS) {
+      const r = await tryOpenAICompat('https://api.groq.com/openai/v1/chat/completions', env.GROQ_API_KEY, model, messages, temperature, tools);
       if (r.ok) return { content: r.content, message: r.message };
       if (r.status === 400 && tools) return callGroq(env, messages, temperature, null);
       lastErr = r.error;
-      if (r.status === 429 || r.status === 404) continue;
+      if (r.status === 429 || r.status === 404 || r.status >= 500) continue;
+      break;
+    }
+    const mRes = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { 'Authorization': `Bearer ${env.GROQ_API_KEY}` }
+    }).catch(() => null);
+    if (mRes && mRes.ok) {
+      const mData = await mRes.json().catch(() => ({}));
+      const extraModels = (mData.data || [])
+        .map(m => m.id)
+        .filter(id => id && !GROQ_MODELS.includes(id) && !/whisper|guard|tts|playai/i.test(id));
+      for (const model of extraModels) {
+        const r = await tryOpenAICompat('https://api.groq.com/openai/v1/chat/completions', env.GROQ_API_KEY, model, messages, temperature, tools);
+        if (r.ok) return { content: r.content, message: r.message };
+        if (r.status === 400 && tools) return callGroq(env, messages, temperature, null);
+        lastErr = r.error;
+      }
     }
   }
-  return { error: 'Error Groq: ' + lastErr };
+
+  // 2. Prioritas 2: Nvidia NIM (40 RPM)
+  if (env.NVIDIA_API_KEY) {
+    for (const model of ['meta/llama-3.1-70b-instruct', 'meta/llama-3.1-8b-instruct']) {
+      const r = await tryOpenAICompat('https://integrate.api.nvidia.com/v1/chat/completions', env.NVIDIA_API_KEY, model, messages, temperature, tools);
+      if (r.ok) return { content: r.content, message: r.message };
+      if (r.status === 400 && tools) {
+        const r2 = await tryOpenAICompat('https://integrate.api.nvidia.com/v1/chat/completions', env.NVIDIA_API_KEY, model, messages, temperature, null);
+        if (r2.ok) return { content: r2.content, message: r2.message };
+      }
+      lastErr = r.error;
+    }
+  }
+
+  // 3. Prioritas 3: OpenRouter (:free, 20 RPM)
+  if (env.OPENROUTER_API_KEY) {
+    for (const model of ['meta-llama/llama-3.3-70b-instruct:free', 'qwen/qwen-2.5-72b-instruct:free']) {
+      const r = await tryOpenAICompat('https://openrouter.ai/api/v1/chat/completions', env.OPENROUTER_API_KEY, model, messages, temperature, tools);
+      if (r.ok) return { content: r.content, message: r.message };
+      if (r.status === 400 && tools) {
+        const r2 = await tryOpenAICompat('https://openrouter.ai/api/v1/chat/completions', env.OPENROUTER_API_KEY, model, messages, temperature, null);
+        if (r2.ok) return { content: r2.content, message: r2.message };
+      }
+      lastErr = r.error;
+    }
+  }
+
+  // 4. Prioritas 4: Bytez (cadangan terakhir)
+  if (env.BYTEZ_API_KEY) {
+    const r = await tryOpenAICompat('https://api.bytez.com/models/v2/openai/v1/chat/completions', env.BYTEZ_API_KEY, 'meta-llama/Llama-3.1-8B-Instruct', messages, temperature, null);
+    if (r.ok) return { content: r.content, message: r.message };
+    lastErr = r.error;
+  }
+
+  return { error: 'Error AI: ' + lastErr };
 }
 
 const AGENT_TOOLS = [
