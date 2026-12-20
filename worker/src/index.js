@@ -474,6 +474,20 @@ const AGENT_TOOLS = [
         required: ['nama_atau_id']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'simpan_pelajaran',
+      description: 'Menyimpan pelajaran atau aturan baru dari koreksi pengguna ke memori episodik (lessons) agar kesalahan yang sama tidak diulang.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pelajaran: { type: 'string', description: 'Aturan atau pelajaran singkat yang harus selalu diingat (misal: Jangan pakai bahasa terlalu kaku)' }
+        },
+        required: ['pelajaran']
+      }
+    }
   }
 ];
 
@@ -679,6 +693,16 @@ async function executeTool(name, args, env, state) {
     const found = skills.find(s => s.id.toLowerCase() === q || s.nama.toLowerCase().includes(q));
     if (!found) return JSON.stringify({ ok: false, message: 'Skill tidak ditemukan di katalog.' });
     return JSON.stringify({ ok: true, nama: found.nama, deskripsi: found.deskripsi, instruksi_lengkap: found.instruksi });
+  }
+  if (name === 'simpan_pelajaran') {
+    const pel = (args.pelajaran || '').trim();
+    if (!pel) return JSON.stringify({ ok: false, message: 'Pelajaran kosong.' });
+    const lessons = await fsGet(env, 'lessons', []);
+    if (!lessons.some(l => (l.isi || '').toLowerCase() === pel.toLowerCase())) {
+      lessons.push({ id: 'les_' + Date.now(), isi: pel, waktu: nowWIB() });
+      await fsSet(env, 'lessons', lessons);
+    }
+    return JSON.stringify({ ok: true, saved_lesson: pel });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
@@ -945,10 +969,11 @@ export default {
           return jsonRes({ ok: true });
         }
 
-        const [skills, sessions, notes] = await Promise.all([
+        const [skills, sessions, notes, lessons] = await Promise.all([
           ensureSkills(env),
           ensureSessions(env),
-          fsGet(env, 'notes', [])
+          fsGet(env, 'notes', []),
+          fsGet(env, 'lessons', [])
         ]);
         const activeSkill = skills[0];
         const tgSessionId = 'tg_' + chatId;
@@ -965,6 +990,9 @@ export default {
         }
         if (notes.length > 0) {
           systemPrompt += '\n\n[MEMORI PERMANEN PENGGUNA]:\n' + notes.map(n => '- ' + n.isi).join('\n');
+        }
+        if (lessons.length > 0) {
+          systemPrompt += '\n\n[PELAJARAN & KOREKSI SEBELUMNYA - SELALU PATUHI]:\n' + lessons.map(l => '- ' + l.isi).join('\n');
         }
 
         const messages = [{ role: 'system', content: systemPrompt }];
@@ -1029,10 +1057,11 @@ export default {
         const text = (message || '').trim();
         if (!text && !image_url) return jsonRes({ error: 'Pesan kosong.' });
 
-        const [skills, sessions, notes] = await Promise.all([
+        const [skills, sessions, notes, lessons] = await Promise.all([
           ensureSkills(env),
           ensureSessions(env),
-          fsGet(env, 'notes', [])
+          fsGet(env, 'notes', []),
+          fsGet(env, 'lessons', [])
         ]);
         const activeSkill = skills.find(s => s.id === skill_id) || skills[0];
         const sessionIdx = Math.max(0, sessions.findIndex(s => s.id === session_id));
@@ -1059,6 +1088,9 @@ export default {
         }
         if (notes.length > 0) {
           systemPrompt += '\n\n[MEMORI PERMANEN PENGGUNA]:\n' + notes.map(n => '- ' + n.isi).join('\n');
+        }
+        if (lessons.length > 0) {
+          systemPrompt += '\n\n[PELAJARAN & KOREKSI SEBELUMNYA - SELALU PATUHI]:\n' + lessons.map(l => '- ' + l.isi).join('\n');
         }
 
         const messages = [{ role: 'system', content: systemPrompt }];
