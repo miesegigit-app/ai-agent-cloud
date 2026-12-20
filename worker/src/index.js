@@ -594,6 +594,22 @@ const AGENT_TOOLS = [
         required: ['kata_kunci']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'kirim_email',
+      description: 'Mengirim email keluar melalui Gmail (Google Apps Script) atas perintah pengguna.',
+      parameters: {
+        type: 'object',
+        properties: {
+          tujuan: { type: 'string', description: 'Alamat email penerima' },
+          subjek: { type: 'string', description: 'Judul/subjek email' },
+          isi: { type: 'string', description: 'Isi pesan email' }
+        },
+        required: ['tujuan', 'subjek', 'isi']
+      }
+    }
   }
 ];
 
@@ -845,6 +861,22 @@ async function executeTool(name, args, env, state) {
     const kb = await fsGet(env, 'knowledge', []);
     const matched = (q ? kb.filter(k => (k.judul || '').toLowerCase().includes(q) || (k.ringkasan || '').toLowerCase().includes(q)) : kb).slice(0, 5);
     return JSON.stringify({ ok: true, results: matched });
+  }
+  if (name === 'kirim_email') {
+    if (!env.GMAIL_WEBHOOK_URL) {
+      return JSON.stringify({ ok: false, message: 'GMAIL_WEBHOOK_URL belum disetel di Cloudflare Secret.' });
+    }
+    const to = (args.tujuan || '').trim();
+    const subject = (args.subjek || '').trim();
+    const body = (args.isi || '').trim();
+    if (!to || !subject || !body) return JSON.stringify({ ok: false, message: 'Tujuan, subjek, dan isi email wajib diisi.' });
+    const res = await fetch(env.GMAIL_WEBHOOK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to, subject, body })
+    });
+    if (!res.ok) return JSON.stringify({ ok: false, message: `Gagal mengirim email (HTTP ${res.status}).` });
+    return JSON.stringify({ ok: true, sent_to: to, subject });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
