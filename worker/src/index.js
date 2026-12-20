@@ -132,6 +132,33 @@ function nowWIB() {
   return d.toISOString().slice(0, 16).replace('T', ' ');
 }
 
+async function fetchPrayerTimes(loc) {
+  const d = new Date(Date.now() + 7 * 3600 * 1000);
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = d.getUTCFullYear();
+  const dateKey = `${yyyy}-${mm}-${dd}`;
+  const url = loc.mode === 'coords'
+    ? `https://api.aladhan.com/v1/timings/${dd}-${mm}-${yyyy}?latitude=${loc.lat}&longitude=${loc.lon}&method=20`
+    : `https://api.aladhan.com/v1/timingsByCity/${dd}-${mm}-${yyyy}?city=${encodeURIComponent(loc.city || 'Jakarta')}&country=Indonesia&method=20`;
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const t = data?.data?.timings;
+  if (!t) return null;
+  return {
+    date: dateKey,
+    times: {
+      Subuh: t.Fajr.slice(0, 5),
+      Dzuhur: t.Dhuhr.slice(0, 5),
+      Ashar: t.Asr.slice(0, 5),
+      Maghrib: t.Maghrib.slice(0, 5),
+      Isya: t.Isha.slice(0, 5)
+    },
+    sent: []
+  };
+}
+
 // --- Firestore REST API Helper (zero-dependency) ---
 async function fsGet(env, docId, fallback) {
   const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/agent_state/${docId}?key=${env.FIREBASE_API_KEY}`;
@@ -318,6 +345,20 @@ const AGENT_TOOLS = [
         required: ['kata_kunci']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'atur_lokasi_sholat',
+      description: 'Mengatur kota lokasi pengguna untuk pengingat waktu sholat dinamis (metode Kemenag RI).',
+      parameters: {
+        type: 'object',
+        properties: {
+          kota: { type: 'string', description: 'Nama kota/kabupaten di Indonesia (misal: Bandung, Surabaya, Jakarta)' }
+        },
+        required: ['kota']
+      }
+    }
   }
 ];
 
@@ -420,6 +461,15 @@ async function executeTool(name, args, env, state) {
     await deleteFromCloudinary(env, target.public_id, target.resource_type || 'image');
     await fsSet(env, 'files', files);
     return JSON.stringify({ ok: true, deleted: target.nama });
+  }
+  if (name === 'atur_lokasi_sholat') {
+    const kota = (args.kota || '').trim();
+    if (!kota) return JSON.stringify({ ok: false, message: 'Nama kota wajib diisi.' });
+    const loc = { mode: 'city', city: kota, label: kota };
+    await fsSet(env, 'prayer_loc', loc);
+    const cache = await fetchPrayerTimes(loc);
+    if (cache) await fsSet(env, 'prayer_cache', cache);
+    return JSON.stringify({ ok: true, lokasi: kota, jadwal_hari_ini: cache ? cache.times : null });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
@@ -583,11 +633,27 @@ export default {
       if (path === '/telegram' && request.method === 'POST') {
         const update = await request.json().catch(() => ({}));
         const msg = update.message;
-        if (!msg || !msg.chat?.id || (!msg.text && !msg.document && !msg.photo)) return jsonRes({ ok: true });
+        if (!msg || !msg.chat?.id || (!msg.text && !msg.document && !msg.photo && !msg.location)) return jsonRes({ ok: true });
 
         const chatId = String(msg.chat.id);
         let text = (msg.text || msg.caption || '').trim();
         if (env.TELEGRAM_CHAT_ID && chatId !== String(env.TELEGRAM_CHAT_ID)) {
+          return jsonRes({ ok: true });
+        }
+
+        if (msg.location && env.TELEGRAM_BOT_TOKEN) {
+          const loc = { mode: 'coords', lat: msg.location.latitude, lon: msg.location.longitude, label: 'Lokasi GPS Anda' };
+          await fsSet(env, 'prayer_loc', loc);
+          const cache = await fetchPrayerTimes(loc);
+          if (cache) await fsSet(env, 'prayer_cache', cache);
+          const jadwalText = cache
+            ? Object.entries(cache.times).map(([k, v]) => `- ${k}: ${v} WIB`).join('\n')
+            : 'Jadwal akan diperbarui otomatis.';
+          await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: chatId, text: `📍 Lokasi sholat diperbarui!\n\nJadwal Sholat Hari Ini:\n${jadwalText}` })
+          });
           return jsonRes({ ok: true });
         }
 
@@ -902,6 +968,37 @@ export default {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `🌅 Pengingat Tugas Harian:\n\n${res.content}` })
         });
+      }
+    }
+
+    // 3. Pengingat Waktu Sholat Dinamis (Kemenag RI)
+    const todayDate = now.slice(0, 10);
+    const nowHHMM = now.slice(11, 16);
+    const loc = await fsGet(env, 'prayer_loc', { mode: 'city', city: 'Jakarta', label: 'Jakarta' });
+    let pCache = await fsGet(env, 'prayer_cache', {});
+    if (pCache.date !== todayDate || !pCache.times) {
+      const fresh = await fetchPrayerTimes(loc);
+      if (fresh) {
+        pCache = fresh;
+        await fsSet(env, 'prayer_cache', pCache);
+      }
+    }
+    if (pCache.times && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+      const sentList = Array.isArray(pCache.sent) ? pCache.sent : [];
+      for (const [namaSholat, jam] of Object.entries(pCache.times)) {
+        if (jam === nowHHMM && !sentList.includes(namaSholat)) {
+          await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: env.TELEGRAM_CHAT_ID,
+              text: `🕌 Waktu Sholat ${namaSholat} (${jam} WIB) untuk wilayah ${loc.label || loc.city || 'Anda'} telah tiba.`
+            })
+          });
+          sentList.push(namaSholat);
+          pCache.sent = sentList;
+          await fsSet(env, 'prayer_cache', pCache);
+        }
       }
     }
   }
