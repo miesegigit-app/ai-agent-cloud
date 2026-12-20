@@ -599,13 +599,14 @@ const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'kirim_email',
-      description: 'Mengirim email keluar melalui Gmail (Google Apps Script) atas perintah pengguna.',
+      description: 'Mengirim email keluar melalui Gmail (Google Apps Script), bisa langsung atau dijadwalkan untuk nanti/besok.',
       parameters: {
         type: 'object',
         properties: {
           tujuan: { type: 'string', description: 'Alamat email penerima' },
           subjek: { type: 'string', description: 'Judul/subjek email' },
-          isi: { type: 'string', description: 'Isi pesan email' }
+          isi: { type: 'string', description: 'Isi pesan email' },
+          waktu_kirim_wib: { type: 'string', description: 'Opsional: jadwal kirim format YYYY-MM-DD HH:MM dalam zona WIB (kosongkan jika kirim sekarang)' }
         },
         required: ['tujuan', 'subjek', 'isi']
       }
@@ -869,7 +870,14 @@ async function executeTool(name, args, env, state) {
     const to = (args.tujuan || '').trim();
     const subject = (args.subjek || '').trim();
     const body = (args.isi || '').trim();
+    const waktuKirim = (args.waktu_kirim_wib || '').trim();
     if (!to || !subject || !body) return JSON.stringify({ ok: false, message: 'Tujuan, subjek, dan isi email wajib diisi.' });
+    if (waktuKirim) {
+      const qEmails = await fsGet(env, 'scheduled_emails', []);
+      qEmails.push({ id: 'em_' + Date.now(), to, subject, body, waktu_wib: waktuKirim, sent: false });
+      await fsSet(env, 'scheduled_emails', qEmails);
+      return JSON.stringify({ ok: true, scheduled: true, to, subject, waktu_wib: waktuKirim });
+    }
     const res = await fetch(env.GMAIL_WEBHOOK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1499,6 +1507,35 @@ export default {
             body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `🌐 Update Pantauan Harian:\n\n${updates.join('\n\n')}` })
           });
         }
+      }
+    }
+
+    // 6. Kirim Email Terjadwal
+    if (env.GMAIL_WEBHOOK_URL) {
+      let qEmails = await fsGet(env, 'scheduled_emails', []);
+      let emChanged = false;
+      for (const em of qEmails) {
+        if (!em.sent && em.waktu_wib && now >= em.waktu_wib) {
+          const r = await fetch(env.GMAIL_WEBHOOK_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: em.to, subject: em.subject, body: em.body })
+          }).catch(() => null);
+          if (r && r.ok) {
+            em.sent = true;
+            emChanged = true;
+            if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+              await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `📧 Email terjadwal berhasil dikirim ke ${em.to} (${em.subject}).` })
+              });
+            }
+          }
+        }
+      }
+      if (emChanged) {
+        await fsSet(env, 'scheduled_emails', qEmails.filter(e => !e.sent));
       }
     }
   }
