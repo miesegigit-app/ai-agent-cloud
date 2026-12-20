@@ -213,33 +213,55 @@ function sessionsSummary(sessions) {
 }
 
 // --- Groq API + Fallback + Tool Use ---
+async function tryGroqModel(env, model, messages, temperature, tools) {
+  const body = { model, messages, temperature };
+  if (tools && tools.length > 0) {
+    body.tools = tools;
+    body.tool_choice = 'auto';
+  }
+  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${env.GROQ_API_KEY}`
+    },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.ok && data?.choices?.[0]?.message) {
+    const msg = data.choices[0].message;
+    return { ok: true, content: msg.content || '', message: msg };
+  }
+  return { ok: false, status: res.status, error: data?.error?.message || `HTTP ${res.status}` };
+}
+
 async function callGroq(env, messages, temperature = 0.7, tools = null) {
   let lastErr = 'Error tidak diketahui.';
   for (const model of GROQ_MODELS) {
-    const body = { model, messages, temperature };
-    if (tools && tools.length > 0) {
-      body.tools = tools;
-      body.tool_choice = 'auto';
-    }
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${env.GROQ_API_KEY}`
-      },
-      body: JSON.stringify(body)
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.choices?.[0]?.message) {
-      const msg = data.choices[0].message;
-      return { content: msg.content || '', message: msg };
-    }
-    if (res.status === 400 && tools) {
-      return callGroq(env, messages, temperature, null);
-    }
-    lastErr = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status === 429 || res.status === 404) continue;
+    const r = await tryGroqModel(env, model, messages, temperature, tools);
+    if (r.ok) return { content: r.content, message: r.message };
+    if (r.status === 400 && tools) return callGroq(env, messages, temperature, null);
+    lastErr = r.error;
+    if (r.status === 429 || r.status === 404) continue;
     return { error: 'Error Groq: ' + lastErr };
+  }
+
+  // Fallback dinamis: ambil semua model teks yang tersedia di akun Groq
+  const mRes = await fetch('https://api.groq.com/openai/v1/models', {
+    headers: { 'Authorization': `Bearer ${env.GROQ_API_KEY}` }
+  });
+  if (mRes.ok) {
+    const mData = await mRes.json().catch(() => ({}));
+    const extraModels = (mData.data || [])
+      .map(m => m.id)
+      .filter(id => id && !GROQ_MODELS.includes(id) && !/whisper|guard|tts|playai/i.test(id));
+    for (const model of extraModels) {
+      const r = await tryGroqModel(env, model, messages, temperature, tools);
+      if (r.ok) return { content: r.content, message: r.message };
+      if (r.status === 400 && tools) return callGroq(env, messages, temperature, null);
+      lastErr = r.error;
+      if (r.status === 429 || r.status === 404) continue;
+    }
   }
   return { error: 'Error Groq: ' + lastErr };
 }
