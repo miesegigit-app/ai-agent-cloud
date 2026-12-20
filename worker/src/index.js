@@ -1248,7 +1248,14 @@ export default {
           if (res.error) { await sendTg('Maaf, terjadi kendala: ' + res.error); return jsonRes({ ok: true }); }
           const msgObj = res.message || {};
           const toolCalls = msgObj.tool_calls || [];
-          if (toolCalls.length === 0) { reply = res.content || ''; break; }
+          if (toolCalls.length === 0) {
+            if (/\(Memanggil tool/i.test(res.content || '') && step < 3) {
+              messages.push({ role: 'system', content: 'JANGAN menulis "(Memanggil tool ...)" sebagai teks! Panggil tool-nya langsung menggunakan tool_calls.' });
+              continue;
+            }
+            reply = res.content || '';
+            break;
+          }
           messages.push(msgObj);
           for (const tc of toolCalls) {
             let args = {};
@@ -1349,6 +1356,10 @@ export default {
           const msgObj = res.message || {};
           const toolCalls = msgObj.tool_calls || [];
           if (toolCalls.length === 0) {
+            if (/\(Memanggil tool/i.test(res.content || '') && step < 3) {
+              messages.push({ role: 'system', content: 'JANGAN menulis "(Memanggil tool ...)" sebagai teks! Panggil tool-nya langsung menggunakan tool_calls.' });
+              continue;
+            }
             reply = res.content || '';
             break;
           }
