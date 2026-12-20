@@ -606,6 +606,7 @@ const AGENT_TOOLS = [
           tujuan: { type: 'string', description: 'Alamat email penerima' },
           subjek: { type: 'string', description: 'Judul/subjek email' },
           isi: { type: 'string', description: 'Isi pesan email' },
+          nama_file: { type: 'string', description: 'Opsional: kata kunci nama file di Cloudinary yang ingin dilampirkan' },
           waktu_kirim_wib: { type: 'string', description: 'Opsional: jadwal kirim format YYYY-MM-DD HH:MM dalam zona WIB (kosongkan jika kirim sekarang)' }
         },
         required: ['tujuan', 'subjek', 'isi']
@@ -871,17 +872,27 @@ async function executeTool(name, args, env, state) {
     const subject = (args.subjek || '').trim();
     const body = (args.isi || '').trim();
     const waktuKirim = (args.waktu_kirim_wib || '').trim();
+    const namaFile = (args.nama_file || '').trim().toLowerCase();
     if (!to || !subject || !body) return JSON.stringify({ ok: false, message: 'Tujuan, subjek, dan isi email wajib diisi.' });
+    let attachmentUrl = '';
+    let attachmentName = '';
+    if (namaFile) {
+      const files = await fsGet(env, 'files', []);
+      const found = files.find(f => (f.nama || '').toLowerCase().includes(namaFile));
+      if (!found) return JSON.stringify({ ok: false, message: `File "${args.nama_file}" tidak ditemukan di Cloudinary.` });
+      attachmentUrl = found.url;
+      attachmentName = found.nama;
+    }
     if (waktuKirim) {
       const qEmails = await fsGet(env, 'scheduled_emails', []);
-      qEmails.push({ id: 'em_' + Date.now(), to, subject, body, waktu_wib: waktuKirim, sent: false });
+      qEmails.push({ id: 'em_' + Date.now(), to, subject, body, attachment_url: attachmentUrl, attachment_name: attachmentName, waktu_wib: waktuKirim, sent: false });
       await fsSet(env, 'scheduled_emails', qEmails);
-      return JSON.stringify({ ok: true, scheduled: true, to, subject, waktu_wib: waktuKirim });
+      return JSON.stringify({ ok: true, scheduled: true, to, subject, attachment: attachmentName || null, waktu_wib: waktuKirim });
     }
     const res = await fetch(env.GMAIL_WEBHOOK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to, subject, body })
+      body: JSON.stringify({ to, subject, body, ...(attachmentUrl ? { attachment_url: attachmentUrl, attachment_name: attachmentName } : {}) })
     });
     if (!res.ok) return JSON.stringify({ ok: false, message: `Gagal mengirim email (HTTP ${res.status}).` });
     return JSON.stringify({ ok: true, sent_to: to, subject });
@@ -1519,7 +1530,7 @@ export default {
           const r = await fetch(env.GMAIL_WEBHOOK_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ to: em.to, subject: em.subject, body: em.body })
+            body: JSON.stringify({ to: em.to, subject: em.subject, body: em.body, ...(em.attachment_url ? { attachment_url: em.attachment_url, attachment_name: em.attachment_name } : {}) })
           }).catch(() => null);
           if (r && r.ok) {
             em.sent = true;
