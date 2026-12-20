@@ -527,6 +527,35 @@ const AGENT_TOOLS = [
         required: ['pelajaran']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'pantau_url',
+      description: 'Menambahkan URL/sumber web untuk dipantau otomatis setiap hari jam 07:00 WIB oleh agen dan dikirimkan ringkasannya ke Telegram.',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'URL lengkap yang ingin dipantau setiap hari' },
+          topik: { type: 'string', description: 'Topik atau hal yang ingin dipantau dari URL tersebut' }
+        },
+        required: ['url', 'topik']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'hapus_pantauan',
+      description: 'Menghapus URL pantauan harian berdasarkan kata kunci atau "semua".',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: { type: 'string', description: 'Kata kunci URL/topik atau "semua"' }
+        },
+        required: ['target']
+      }
+    }
   }
 ];
 
@@ -742,6 +771,26 @@ async function executeTool(name, args, env, state) {
       await fsSet(env, 'lessons', lessons);
     }
     return JSON.stringify({ ok: true, saved_lesson: pel });
+  }
+  if (name === 'pantau_url') {
+    const u = (args.url || '').trim();
+    const topik = (args.topik || '').trim();
+    if (!/^https?:\/\//i.test(u) || !topik) return JSON.stringify({ ok: false, message: 'URL dan topik wajib valid.' });
+    const watchers = await fsGet(env, 'watchers', []);
+    watchers.push({ id: 'wat_' + Date.now(), url: u, topik, last_summary: '' });
+    await fsSet(env, 'watchers', watchers);
+    return JSON.stringify({ ok: true, watching: { url: u, topik } });
+  }
+  if (name === 'hapus_pantauan') {
+    const q = (args.target || '').trim().toLowerCase();
+    let watchers = await fsGet(env, 'watchers', []);
+    if (q === 'semua' || q === 'all') {
+      await fsSet(env, 'watchers', []);
+      return JSON.stringify({ ok: true, deleted_all: true });
+    }
+    watchers = watchers.filter(w => !(w.url || '').toLowerCase().includes(q) && !(w.topik || '').toLowerCase().includes(q));
+    await fsSet(env, 'watchers', watchers);
+    return JSON.stringify({ ok: true, remaining: watchers.length });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
@@ -1309,6 +1358,34 @@ export default {
               await fsSet(env, 'notes', refined);
             }
           } catch {}
+        }
+      }
+    }
+    // 5. Background Watcher Harian (07:00 WIB)
+    if (nowHHMM === '07:00') {
+      const watchers = await fsGet(env, 'watchers', []);
+      if (watchers.length > 0 && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+        const updates = [];
+        for (const w of watchers) {
+          const r = await fetch(w.url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ai-agent-cloud/1.0)' } }).catch(() => null);
+          if (!r || !r.ok) continue;
+          const clean = (await r.text()).replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 6000);
+          const sum = await callGroq(env, [
+            { role: 'system', content: 'Ringkas informasi terbaru dari halaman web berikut dalam 3-4 poin singkat bahasa Indonesia.' },
+            { role: 'user', content: `Topik: ${w.topik}\n\nKonten:\n${clean}` }
+          ], 0.4, null);
+          if (sum.content) {
+            w.last_summary = sum.content;
+            updates.push(`📌 ${w.topik}:\n${sum.content}`);
+          }
+        }
+        if (updates.length > 0) {
+          await fsSet(env, 'watchers', watchers);
+          await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `🌐 Update Pantauan Harian:\n\n${updates.join('\n\n')}` })
+          });
         }
       }
     }
