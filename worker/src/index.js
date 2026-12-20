@@ -250,30 +250,15 @@ async function tryOpenAICompat(endpoint, apiKey, model, messages, temperature, t
 async function callGroq(env, messages, temperature = 0.7, tools = null) {
   let lastErr = 'Error tidak diketahui.';
 
-  // 1. Prioritas 1: Groq
+  // 1. Prioritas 1: Groq (model stabil yang mendukung tool_calls)
   if (env.GROQ_API_KEY) {
     for (const model of GROQ_MODELS) {
-      const r = await tryOpenAICompat('https://api.groq.com/openai/v1/chat/completions', env.GROQ_API_KEY, model, messages, temperature, tools);
+      const r = await tryOpenAICompat('https://api.groq.com/openai/v1/chat/completions', env.GROQ_API_KEY, model, messages, Math.min(temperature, 0.4), tools);
       if (r.ok) return { content: r.content, message: r.message };
       if (r.status === 400 && tools) return callGroq(env, messages, temperature, null);
       lastErr = r.error;
       if (r.status === 429 || r.status === 404 || r.status >= 500) continue;
       break;
-    }
-    const mRes = await fetch('https://api.groq.com/openai/v1/models', {
-      headers: { 'Authorization': `Bearer ${env.GROQ_API_KEY}` }
-    }).catch(() => null);
-    if (mRes && mRes.ok) {
-      const mData = await mRes.json().catch(() => ({}));
-      const extraModels = (mData.data || [])
-        .map(m => m.id)
-        .filter(id => id && !GROQ_MODELS.includes(id) && !/whisper|guard|tts|playai/i.test(id));
-      for (const model of extraModels) {
-        const r = await tryOpenAICompat('https://api.groq.com/openai/v1/chat/completions', env.GROQ_API_KEY, model, messages, temperature, tools);
-        if (r.ok) return { content: r.content, message: r.message };
-        if (r.status === 400 && tools) return callGroq(env, messages, temperature, null);
-        lastErr = r.error;
-      }
     }
   }
 
@@ -292,8 +277,8 @@ async function callGroq(env, messages, temperature = 0.7, tools = null) {
 
   // 3. Prioritas 3: OpenRouter (:free, 20 RPM)
   if (env.OPENROUTER_API_KEY) {
-    for (const model of ['meta-llama/llama-3.3-70b-instruct:free', 'openrouter/free']) {
-      const r = await tryOpenAICompat('https://openrouter.ai/api/v1/chat/completions', env.OPENROUTER_API_KEY, model, messages, temperature, tools);
+    for (const model of ['meta-llama/llama-3.3-70b-instruct:free', 'google/gemma-3-27b-it:free']) {
+      const r = await tryOpenAICompat('https://openrouter.ai/api/v1/chat/completions', env.OPENROUTER_API_KEY, model, messages, Math.min(temperature, 0.4), tools);
       if (r.ok) return { content: r.content, message: r.message };
       if (r.status === 400 && tools) {
         const r2 = await tryOpenAICompat('https://openrouter.ai/api/v1/chat/completions', env.OPENROUTER_API_KEY, model, messages, temperature, null);
