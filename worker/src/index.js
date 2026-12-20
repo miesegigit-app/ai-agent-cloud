@@ -460,6 +460,20 @@ const AGENT_TOOLS = [
         required: ['url']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'ambil_skill',
+      description: 'Membaca instruksi lengkap (SOP) dari suatu skill di katalog Firestore berdasarkan nama atau ID-nya.',
+      parameters: {
+        type: 'object',
+        properties: {
+          nama_atau_id: { type: 'string', description: 'Nama atau ID skill dari katalog yang ingin dimuat instruksinya' }
+        },
+        required: ['nama_atau_id']
+      }
+    }
   }
 ];
 
@@ -658,6 +672,13 @@ async function executeTool(name, args, env, state) {
       .trim()
       .slice(0, 8000);
     return JSON.stringify({ ok: true, url: targetUrl, content: cleanText });
+  }
+  if (name === 'ambil_skill') {
+    const q = (args.nama_atau_id || '').trim().toLowerCase();
+    const skills = await ensureSkills(env);
+    const found = skills.find(s => s.id.toLowerCase() === q || s.nama.toLowerCase().includes(q));
+    if (!found) return JSON.stringify({ ok: false, message: 'Skill tidak ditemukan di katalog.' });
+    return JSON.stringify({ ok: true, nama: found.nama, deskripsi: found.deskripsi, instruksi_lengkap: found.instruksi });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
@@ -939,6 +960,9 @@ export default {
         const memory = sessions[sessionIdx].messages || [];
 
         let systemPrompt = activeSkill.instruksi + '\n\n[GAYA KOMUNIKASI]: Bersikaplah ramah, hangat, peduli, intuitif, dan gunakan bahasa Indonesia yang mudah dipahami.';
+        if (skills.length > 1) {
+          systemPrompt += '\n\n[KATALOG SKILL TERSEDIA - panggil tool ambil_skill(nama_atau_id) jika butuh keahlian khusus]:\n' + skills.map(s => `- ${s.nama}: ${s.deskripsi || '-'}`).join('\n');
+        }
         if (notes.length > 0) {
           systemPrompt += '\n\n[MEMORI PERMANEN PENGGUNA]:\n' + notes.map(n => '- ' + n.isi).join('\n');
         }
@@ -1030,6 +1054,9 @@ export default {
         }
 
         let systemPrompt = activeSkill.instruksi + '\n\n[GAYA KOMUNIKASI]: Bersikaplah ramah, hangat, peduli, intuitif, dan gunakan bahasa Indonesia yang mudah dipahami.';
+        if (skills.length > 1) {
+          systemPrompt += '\n\n[KATALOG SKILL TERSEDIA - panggil tool ambil_skill(nama_atau_id) jika butuh keahlian khusus]:\n' + skills.map(s => `- ${s.nama}: ${s.deskripsi || '-'}`).join('\n');
+        }
         if (notes.length > 0) {
           systemPrompt += '\n\n[MEMORI PERMANEN PENGGUNA]:\n' + notes.map(n => '- ' + n.isi).join('\n');
         }
