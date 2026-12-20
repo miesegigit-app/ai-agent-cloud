@@ -172,7 +172,12 @@
 
     .icon { width: 15px; height: 15px; vertical-align: -2px; flex-shrink: 0; }
     .btn-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-    .mic-active { background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%) !important; color: #fff !important; animation: dotBounce 1.2s infinite ease-in-out; }
+    .mic-active { background: #ef4444 !important; color: #fff !important; border-radius: 999px !important; animation: none !important; box-shadow: 0 0 12px rgba(239, 68, 68, 0.5) !important; }
+    .wave-bars { display: inline-flex; align-items: center; gap: 2.5px; height: 15px; }
+    .wave-bars span { width: 2.5px; height: 6px; background: #fff; border-radius: 2px; animation: waveBar 0.8s infinite ease-in-out; }
+    .wave-bars span:nth-child(2) { animation-delay: 0.15s; height: 12px; }
+    .wave-bars span:nth-child(3) { animation-delay: 0.3s; height: 8px; }
+    @keyframes waveBar { 0%, 100% { transform: scaleY(0.5); } 50% { transform: scaleY(1.25); } }
     .google-btn { background: #ffffff; color: #1f2937; border: 1px solid #e2e8f0; padding: 11px 16px; font-size: 14px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,0.2); }
     .google-btn:hover:not(:disabled) { background: #f8fafc; box-shadow: 0 6px 18px rgba(255,255,255,0.15); filter: none; }
     #modal, #notesModal, #tasksModal, #apiModal, #profileModal, #filesModal { display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
@@ -229,7 +234,7 @@
         <button id="micBtn" class="secondary btn-icon" onclick="toggleVoiceInput()" title="Ketik dengan Suara">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
         </button>
-        <input id="msgInput" type="text" placeholder="Ceritakan sesuatu, tanya apa saja, atau minta dibuatkan skill/tugas..." onkeydown="if(event.key==='Enter') sendMessage()" />
+        <textarea id="msgInput" rows="1" placeholder="Ceritakan sesuatu, tanya apa saja, atau minta dibuatkan skill/tugas..." style="flex:1;padding:10px 14px;resize:none;max-height:140px;line-height:1.45;" oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage();}"></textarea>
         <button id="sendBtn" onclick="sendMessage()">Kirim</button>
       </div>
       <div class="hint">24/7 Cloudflare Worker + Firestore &bull; Auto-memori &amp; tool tugas aktif.</div>
@@ -538,9 +543,15 @@
   let recognition = null;
   let isRecording = false;
   let voiceBaseText = '';
+  const MIC_SVG = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
+  const WAVE_HTML = '<span class="wave-bars"><span></span><span></span><span></span></span>';
   function stopVoiceInput() {
     isRecording = false;
-    document.getElementById('micBtn')?.classList.remove('mic-active');
+    const micBtn = document.getElementById('micBtn');
+    if (micBtn) {
+      micBtn.classList.remove('mic-active');
+      micBtn.innerHTML = MIC_SVG;
+    }
     if (recognition) {
       try { recognition.stop(); } catch {}
       recognition = null;
@@ -557,6 +568,7 @@
     isRecording = true;
     voiceBaseText = msgInput.value ? msgInput.value + ' ' : '';
     micBtn.classList.add('mic-active');
+    micBtn.innerHTML = WAVE_HTML;
 
     const startRec = () => {
       if (!isRecording) return;
@@ -573,9 +585,16 @@
           else interimChunk += t;
         }
         msgInput.value = voiceBaseText + finalChunk + interimChunk;
+        msgInput.style.height = 'auto';
+        msgInput.style.height = msgInput.scrollHeight + 'px';
         msgInput.focus();
       };
-      recognition.onerror = () => {};
+      recognition.onerror = (ev) => {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          alert('Izin mikrofon ditolak oleh browser.');
+          stopVoiceInput();
+        }
+      };
       recognition.onend = () => {
         if (isRecording) {
           voiceBaseText = msgInput.value ? msgInput.value.trim() + ' ' : '';
@@ -637,7 +656,10 @@
     if (isRecording) stopVoiceInput();
     const text = (overrideText !== null ? overrideText : msgInput.value).trim();
     if (!text && !imageUrl) return;
-    if (overrideText === null) msgInput.value = '';
+    if (overrideText === null) {
+      msgInput.value = '';
+      msgInput.style.height = 'auto';
+    }
     sendBtn.disabled = true;
     sendBtn.textContent = '...';
 
