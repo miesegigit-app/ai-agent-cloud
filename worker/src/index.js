@@ -277,7 +277,7 @@ async function callGroq(env, messages, temperature = 0.7, tools = null) {
 
   // 3. Prioritas 3: OpenRouter (:free, 20 RPM)
   if (env.OPENROUTER_API_KEY) {
-    for (const model of ['meta-llama/llama-3.3-70b-instruct:free', 'google/gemma-3-27b-it:free']) {
+    for (const model of ['meta-llama/llama-3.3-70b-instruct:free', 'openrouter/free']) {
       const r = await tryOpenAICompat('https://openrouter.ai/api/v1/chat/completions', env.OPENROUTER_API_KEY, model, messages, Math.min(temperature, 0.4), tools);
       if (r.ok) return { content: r.content, message: r.message };
       if (r.status === 400 && tools) {
