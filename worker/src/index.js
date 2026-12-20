@@ -4,7 +4,7 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization'
 };
 
-const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile'];
+const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant', 'qwen/qwen3-32b'];
 const GROQ_VISION_MODELS = ['llama-3.2-90b-vision-preview', 'llama-3.2-11b-vision-preview', 'meta-llama/llama-4-scout-17b-16e-instruct'];
 
 function arrayBufferToBase64(buffer) {
@@ -238,7 +238,7 @@ async function callGroq(env, messages, temperature = 0.7, tools = null) {
       return callGroq(env, messages, temperature, null);
     }
     lastErr = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status === 429) continue;
+    if (res.status === 429 || res.status === 404) continue;
     return { error: 'Error Groq: ' + lastErr };
   }
   return { error: 'Error Groq: ' + lastErr };
