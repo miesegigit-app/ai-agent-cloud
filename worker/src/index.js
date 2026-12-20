@@ -697,7 +697,7 @@ export default {
 
         const state = { savedTask: null, savedSkill: null, chatId: env.TELEGRAM_CHAT_ID || '', fromTelegram: false };
         let reply = '';
-        for (let step = 0; step < 3; step++) {
+        for (let step = 0; step < 8; step++) {
           const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
           if (res.error) { await sendTg('Maaf, terjadi kendala: ' + res.error); return jsonRes({ ok: true }); }
           const msgObj = res.message || {};
@@ -712,6 +712,7 @@ export default {
           }
         }
         if (!reply) {
+          messages.push({ role: 'system', content: 'Jangan panggil tool lagi. Langsung berikan jawaban akhir yang ramah kepada pengguna.' });
           const finalRes = await callGroq(env, messages, 0.7, null);
           reply = finalRes.content || finalRes.error || 'Maaf, tidak ada respons.';
         }
@@ -784,7 +785,7 @@ export default {
 
         const state = { savedTask: null, savedSkill: null, chatId: env.TELEGRAM_CHAT_ID || '', fromTelegram: false };
         let reply = '';
-        for (let step = 0; step < 3; step++) {
+        for (let step = 0; step < 8; step++) {
           const res = await callGroq(env, messages, 0.7, AGENT_TOOLS);
           if (res.error) return jsonRes({ error: res.error });
           const msgObj = res.message || {};
@@ -802,6 +803,7 @@ export default {
           }
         }
         if (!reply) {
+          messages.push({ role: 'system', content: 'Jangan panggil tool lagi. Langsung berikan jawaban akhir yang ramah kepada pengguna.' });
           const finalRes = await callGroq(env, messages, 0.7, null);
           if (finalRes.error) return jsonRes({ error: finalRes.error });
           reply = finalRes.content || '';
