@@ -386,13 +386,27 @@ const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'cari_skill_github',
-      description: 'Mencari skill, prompt, atau AI agent populer di GitHub berdasarkan kata kunci (diurutkan dari stars terbanyak).',
+      description: 'Mencari skill, prompt, atau AI agent populer di GitHub berdasarkan kata kunci (diurutkan dari stars terbanyak). JANGAN suruh pengguna clone repo; tawarkan untuk langsung memasangnya dengan tool pasang_skill_github.',
       parameters: {
         type: 'object',
         properties: {
           kata_kunci: { type: 'string', description: 'Topik atau kebutuhan skill yang dicari (misal: seo, finance, coding, copywriting)' }
         },
         required: ['kata_kunci']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'pasang_skill_github',
+      description: 'Membaca README.md dari repositori GitHub dan langsung memasangnya sebagai Skill baru di Agen AI Cloud (Firestore).',
+      parameters: {
+        type: 'object',
+        properties: {
+          owner_repo: { type: 'string', description: 'Nama repositori GitHub format owner/repo (contoh: vercel/ai)' }
+        },
+        required: ['owner_repo']
       }
     }
   }
@@ -541,6 +555,26 @@ async function executeTool(name, args, env, state) {
       url: r.html_url
     }));
     return JSON.stringify({ ok: true, results: items });
+  }
+  if (name === 'pasang_skill_github') {
+    const repo = (args.owner_repo || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+    if (!repo.includes('/')) return JSON.stringify({ ok: false, message: 'Format harus owner/repo.' });
+    const readmeRes = await fetch(`https://raw.githubusercontent.com/${repo}/HEAD/README.md`, { headers: { 'User-Agent': 'ai-agent-cloud' } });
+    const readme = readmeRes.ok ? (await readmeRes.text()).slice(0, 6000) : `Skill dari repositori GitHub ${repo}`;
+    const gen = await callGroq(env, [
+      { role: 'system', content: 'Buat 1 objek JSON valid {"nama":"...","deskripsi":"...","instruksi":"..."} untuk skill AI dalam bahasa Indonesia berdasarkan README GitHub berikut.' },
+      { role: 'user', content: `Repo: ${repo}\n\nREADME:\n${readme}` }
+    ], 0.3, null);
+    const m = (gen.content || '').match(/\{[\s\S]*\}/);
+    if (!m) return JSON.stringify({ ok: false, message: 'Gagal mengekstrak skill dari README.' });
+    const parsed = JSON.parse(m[0]);
+    const skills = await ensureSkills(env);
+    const id = (parsed.nama || repo).toLowerCase().replace(/[^a-z0-9_]/g, '_') + '_' + Date.now();
+    const newSkill = { id, nama: parsed.nama || repo, deskripsi: parsed.deskripsi || repo, instruksi: parsed.instruksi || readme.slice(0, 1000) };
+    skills.push(newSkill);
+    await fsSet(env, 'skills', skills);
+    state.savedSkill = newSkill.nama;
+    return JSON.stringify({ ok: true, installed_skill: newSkill });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
