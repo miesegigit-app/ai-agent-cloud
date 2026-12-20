@@ -359,6 +359,28 @@ const AGENT_TOOLS = [
         required: ['kota']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'lihat_pengingat',
+      description: 'Melihat semua daftar pengingat terjadwal yang masih aktif.',
+      parameters: { type: 'object', properties: {} }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'hapus_pengingat',
+      description: 'Menghapus pengingat terjadwal berdasarkan kata kunci pesan/jam, atau menghapus semua pengingat.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: { type: 'string', description: 'Kata kunci pesan/jam (misal: 13:09 atau masjid), atau isi "semua" untuk menghapus semua pengingat' }
+        },
+        required: ['target']
+      }
+    }
   }
 ];
 
@@ -470,6 +492,26 @@ async function executeTool(name, args, env, state) {
     const cache = await fetchPrayerTimes(loc);
     if (cache) await fsSet(env, 'prayer_cache', cache);
     return JSON.stringify({ ok: true, lokasi: kota, jadwal_hari_ini: cache ? cache.times : null });
+  }
+  if (name === 'lihat_pengingat') {
+    const reminders = await fsGet(env, 'reminders', []);
+    return JSON.stringify({ ok: true, reminders });
+  }
+  if (name === 'hapus_pengingat') {
+    const q = (args.target || '').trim().toLowerCase();
+    let reminders = await fsGet(env, 'reminders', []);
+    if (q === 'semua' || q === 'all') {
+      await fsSet(env, 'reminders', []);
+      return JSON.stringify({ ok: true, deleted_all: true });
+    }
+    const before = reminders.length;
+    reminders = reminders.filter(r =>
+      !(r.pesan || '').toLowerCase().includes(q) &&
+      !(r.waktu_wib || '').toLowerCase().includes(q) &&
+      String(r.id).toLowerCase() !== q
+    );
+    await fsSet(env, 'reminders', reminders);
+    return JSON.stringify({ ok: true, deleted_count: before - reminders.length, remaining: reminders });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
