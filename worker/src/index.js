@@ -431,6 +431,35 @@ const AGENT_TOOLS = [
         required: ['owner_repo']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'perbarui_skill',
+      description: 'Memperbarui atau menyempurnakan instruksi skill yang sudah ada di database (misal saat pengguna mengoreksi perilaku agen).',
+      parameters: {
+        type: 'object',
+        properties: {
+          nama_atau_id: { type: 'string', description: 'Nama atau ID skill yang ingin diperbarui' },
+          instruksi_baru: { type: 'string', description: 'Instruksi system prompt baru yang lebih baik' }
+        },
+        required: ['nama_atau_id', 'instruksi_baru']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'baca_url',
+      description: 'Membaca isi teks dari sebuah halaman web/artikel/dokumentasi berdasarkan URL.',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'URL lengkap halaman web (diawali https:// atau http://)' }
+        },
+        required: ['url']
+      }
+    }
   }
 ];
 
@@ -597,6 +626,38 @@ async function executeTool(name, args, env, state) {
     await fsSet(env, 'skills', skills);
     state.savedSkill = newSkill.nama;
     return JSON.stringify({ ok: true, installed_skill: newSkill });
+  }
+  if (name === 'perbarui_skill') {
+    const q = (args.nama_atau_id || '').trim().toLowerCase();
+    const inst = (args.instruksi_baru || '').trim();
+    if (!q || !inst) return JSON.stringify({ ok: false, message: 'Nama/ID dan instruksi baru wajib diisi.' });
+    let skills = await ensureSkills(env);
+    let updated = null;
+    skills = skills.map(s => {
+      if (!updated && (s.id.toLowerCase() === q || s.nama.toLowerCase().includes(q))) {
+        updated = { ...s, instruksi: inst };
+        return updated;
+      }
+      return s;
+    });
+    if (!updated) return JSON.stringify({ ok: false, message: 'Skill tidak ditemukan.' });
+    await fsSet(env, 'skills', skills);
+    return JSON.stringify({ ok: true, updated_skill: updated.nama });
+  }
+  if (name === 'baca_url') {
+    const targetUrl = (args.url || '').trim();
+    if (!/^https?:\/\//i.test(targetUrl)) return JSON.stringify({ ok: false, message: 'URL tidak valid.' });
+    const res = await fetch(targetUrl, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ai-agent-cloud/1.0)' } });
+    if (!res.ok) return JSON.stringify({ ok: false, message: `Gagal membuka URL (HTTP ${res.status}).` });
+    const html = await res.text();
+    const cleanText = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 8000);
+    return JSON.stringify({ ok: true, url: targetUrl, content: cleanText });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
@@ -1128,6 +1189,28 @@ export default {
           sentList.push(namaSholat);
           pCache.sent = sentList;
           await fsSet(env, 'prayer_cache', pCache);
+        }
+      }
+    }
+
+    // 4. Refleksi Malam & Konsolidasi Memori (22:00 WIB)
+    if (nowHHMM === '22:00') {
+      const notes = await fsGet(env, 'notes', []);
+      if (notes.length > 5) {
+        const listStr = notes.map(n => `- ${n.isi}`).join('\n');
+        const res = await callGroq(env, [
+          { role: 'system', content: 'Rapikan daftar memori berikut: gabungkan yang duplikat dan pertahankan fakta penting. Balas HANYA JSON array of strings: ["fakta 1", "fakta 2"].' },
+          { role: 'user', content: listStr }
+        ], 0.2, null);
+        const m = (res.content || '').match(/\[[\s\S]*\]/);
+        if (m) {
+          try {
+            const arr = JSON.parse(m[0]);
+            if (Array.isArray(arr) && arr.length > 0) {
+              const refined = arr.map((isi, i) => ({ id: Date.now() + i, isi: String(isi).trim(), waktu: now })).filter(x => x.isi);
+              await fsSet(env, 'notes', refined);
+            }
+          } catch {}
         }
       }
     }
