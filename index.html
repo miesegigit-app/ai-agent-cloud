@@ -547,12 +547,15 @@
   const WAVE_HTML = '<span class="wave-bars"><span></span><span></span><span></span></span>';
   function stopVoiceInput() {
     isRecording = false;
+    voiceBaseText = '';
     const micBtn = document.getElementById('micBtn');
     if (micBtn) {
       micBtn.classList.remove('mic-active');
       micBtn.innerHTML = MIC_SVG;
     }
     if (recognition) {
+      recognition.onresult = null;
+      recognition.onend = null;
       try { recognition.stop(); } catch {}
       recognition = null;
     }
@@ -577,6 +580,7 @@
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.onresult = (e) => {
+        if (!isRecording) return;
         let finalChunk = '';
         let interimChunk = '';
         for (let i = 0; i < e.results.length; i++) {
