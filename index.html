@@ -536,29 +536,55 @@
   }
 
   let recognition = null;
+  let isRecording = false;
+  let voiceBaseText = '';
+  function stopVoiceInput() {
+    isRecording = false;
+    document.getElementById('micBtn')?.classList.remove('mic-active');
+    if (recognition) {
+      try { recognition.stop(); } catch {}
+      recognition = null;
+    }
+  }
   function toggleVoiceInput() {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) return alert('Browser Anda belum mendukung fitur suara (gunakan Chrome/Edge).');
-    const micBtn = document.getElementById('micBtn');
-    if (recognition) {
-      recognition.stop();
+    if (isRecording) {
+      stopVoiceInput();
       return;
     }
-    recognition = new SpeechRec();
-    recognition.lang = 'id-ID';
-    recognition.interimResults = false;
-    recognition.onstart = () => micBtn.classList.add('mic-active');
-    recognition.onresult = (e) => {
-      const transcript = e.results[0][0].transcript;
-      msgInput.value = (msgInput.value ? msgInput.value + ' ' : '') + transcript;
-      msgInput.focus();
+    const micBtn = document.getElementById('micBtn');
+    isRecording = true;
+    voiceBaseText = msgInput.value ? msgInput.value + ' ' : '';
+    micBtn.classList.add('mic-active');
+
+    const startRec = () => {
+      if (!isRecording) return;
+      recognition = new SpeechRec();
+      recognition.lang = 'id-ID';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.onresult = (e) => {
+        let finalChunk = '';
+        let interimChunk = '';
+        for (let i = 0; i < e.results.length; i++) {
+          const t = e.results[i][0].transcript;
+          if (e.results[i].isFinal) finalChunk += t + ' ';
+          else interimChunk += t;
+        }
+        msgInput.value = voiceBaseText + finalChunk + interimChunk;
+        msgInput.focus();
+      };
+      recognition.onerror = () => {};
+      recognition.onend = () => {
+        if (isRecording) {
+          voiceBaseText = msgInput.value ? msgInput.value.trim() + ' ' : '';
+          try { startRec(); } catch {}
+        }
+      };
+      recognition.start();
     };
-    recognition.onerror = () => {};
-    recognition.onend = () => {
-      micBtn.classList.remove('mic-active');
-      recognition = null;
-    };
-    recognition.start();
+    startRec();
   }
 
   async function handleFileUpload(event) {
@@ -608,6 +634,7 @@
   }
 
   async function sendMessage(imageUrl = null, overrideText = null, editIndex = null) {
+    if (isRecording) stopVoiceInput();
     const text = (overrideText !== null ? overrideText : msgInput.value).trim();
     if (!text && !imageUrl) return;
     if (overrideText === null) msgInput.value = '';
