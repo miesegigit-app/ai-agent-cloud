@@ -918,7 +918,7 @@ export default {
       }
 
       if (path === '/chat' && request.method === 'POST') {
-        const { message, skill_id, session_id, image_url } = await request.json();
+        const { message, skill_id, session_id, image_url, edit_index } = await request.json();
         const text = (message || '').trim();
         if (!text && !image_url) return jsonRes({ error: 'Pesan kosong.' });
 
@@ -929,7 +929,10 @@ export default {
         ]);
         const activeSkill = skills.find(s => s.id === skill_id) || skills[0];
         const sessionIdx = Math.max(0, sessions.findIndex(s => s.id === session_id));
-        const memory = sessions[sessionIdx].messages || [];
+        let memory = sessions[sessionIdx].messages || [];
+        if (typeof edit_index === 'number' && edit_index >= 0 && edit_index < memory.length) {
+          memory = memory.slice(0, edit_index);
+        }
 
         if (image_url) {
           const vRes = await callGroqVision(env, text || 'Tolong analisis gambar ini. Jika ada teks, struk, atau QR code, baca dan jelaskan isinya.', image_url);

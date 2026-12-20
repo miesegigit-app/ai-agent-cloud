@@ -481,7 +481,7 @@
       chatEl.innerHTML = '<div style="color:#94a3b8; text-align:center; margin-top:40px; line-height:1.6;">Halo! Saya asisten AI Cloud Anda.<br/>Ceritakan apa saja, saya akan mengingat hal penting secara otomatis dan siap membantu Anda.</div>';
       return;
     }
-    cachedMemory.forEach(item => {
+    cachedMemory.forEach((item, idx) => {
       const div = document.createElement('div');
       div.className = 'msg ' + item.role;
       const meta = document.createElement('div');
@@ -490,6 +490,13 @@
       const metaText = document.createElement('span');
       metaText.textContent = `${roleLabel} • ${item.skill || ''} • ${item.waktu || ''}`;
       meta.appendChild(metaText);
+      if (item.role === 'user') {
+        const editBtn = document.createElement('button');
+        editBtn.className = 'copy-btn';
+        editBtn.textContent = 'Edit';
+        editBtn.onclick = () => startEditMessage(div, idx, item.content || '');
+        meta.appendChild(editBtn);
+      }
       if (item.role === 'assistant') {
         const copyBtn = document.createElement('button');
         copyBtn.className = 'copy-btn';
@@ -540,7 +547,37 @@
     sendMessage();
   }
 
-  async function sendMessage(imageUrl = null, overrideText = null) {
+  function startEditMessage(div, idx, oldText) {
+    const textEl = div.querySelector('div:nth-child(2)');
+    if (!textEl) return;
+    textEl.innerHTML = '';
+    const ta = document.createElement('textarea');
+    ta.value = oldText;
+    ta.rows = 3;
+    ta.style.cssText = 'width:100%;margin-top:4px;resize:vertical;';
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:6px;justify-content:flex-end;margin-top:6px;';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.className = 'secondary';
+    cancelBtn.style.cssText = 'padding:4px 10px;font-size:12px;';
+    cancelBtn.textContent = 'Batal';
+    cancelBtn.onclick = () => renderMemory(cachedMemory);
+    const saveBtn = document.createElement('button');
+    saveBtn.style.cssText = 'padding:4px 10px;font-size:12px;';
+    saveBtn.textContent = 'Simpan & Kirim';
+    saveBtn.onclick = () => {
+      const newText = ta.value.trim();
+      if (!newText) return;
+      sendMessage(null, newText, idx);
+    };
+    actions.appendChild(cancelBtn);
+    actions.appendChild(saveBtn);
+    textEl.appendChild(ta);
+    textEl.appendChild(actions);
+    ta.focus();
+  }
+
+  async function sendMessage(imageUrl = null, overrideText = null, editIndex = null) {
     const text = (overrideText !== null ? overrideText : msgInput.value).trim();
     if (!text && !imageUrl) return;
     if (overrideText === null) msgInput.value = '';
@@ -565,7 +602,13 @@
     try {
       const data = await apiFetch('/chat', {
         method: 'POST',
-        body: JSON.stringify({ message: text, skill_id: skillSelect.value, session_id: activeSessionId, ...(imageUrl ? { image_url: imageUrl } : {}) })
+        body: JSON.stringify({
+          message: text,
+          skill_id: skillSelect.value,
+          session_id: activeSessionId,
+          ...(imageUrl ? { image_url: imageUrl } : {}),
+          ...(editIndex !== null ? { edit_index: editIndex } : {})
+        })
       });
       if (data.error) {
         typingDiv.remove();
