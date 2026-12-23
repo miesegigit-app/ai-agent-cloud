@@ -611,6 +611,20 @@ const AGENT_TOOLS = [
         required: ['kata_kunci']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'cari_web',
+      description: 'Mencari informasi terbaru atau pengetahuan umum di internet secara gratis (DuckDuckGo & Wikipedia).',
+      parameters: {
+        type: 'object',
+        properties: {
+          kata_kunci: { type: 'string', description: 'Kata kunci atau pertanyaan yang ingin dicari di web' }
+        },
+        required: ['kata_kunci']
+      }
+    }
   }
 ];
 
@@ -906,6 +920,47 @@ async function executeTool(name, args, env, state) {
     if (!res.ok) return JSON.stringify({ ok: false, message: `Gagal mencari email (HTTP ${res.status}).` });
     const data = await res.json().catch(() => ({ ok: false, message: 'Respon Apps Script bukan JSON (pastikan doGet sudah di-deploy).' }));
     return JSON.stringify(data);
+  }
+  if (name === 'cari_web') {
+    const q = (args.kata_kunci || '').trim();
+    if (!q) return JSON.stringify({ ok: false, message: 'Kata kunci wajib diisi.' });
+    const results = [];
+    try {
+      const ddgRes = await fetch(`https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`);
+      if (ddgRes.ok) {
+        const ddg = await ddgRes.json();
+        if (ddg.AbstractText) {
+          results.push({ sumber: 'DuckDuckGo', judul: ddg.Heading || q, ringkasan: ddg.AbstractText, url: ddg.AbstractURL || '' });
+        }
+        if (Array.isArray(ddg.RelatedTopics)) {
+          for (const t of ddg.RelatedTopics.slice(0, 3)) {
+            if (t.Text) results.push({ sumber: 'DuckDuckGo', ringkasan: t.Text, url: t.FirstURL || '' });
+          }
+        }
+      }
+    } catch {}
+    try {
+      const wikiRes = await fetch(`https://id.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&utf8=1&srlimit=3`, {
+        headers: { 'User-Agent': 'ai-agent-cloud/1.0' }
+      });
+      if (wikiRes.ok) {
+        const wiki = await wikiRes.json();
+        const items = wiki?.query?.search || [];
+        for (const item of items) {
+          const clean = (item.snippet || '').replace(/<[^>]+>/g, '');
+          results.push({
+            sumber: 'Wikipedia ID',
+            judul: item.title,
+            ringkasan: clean,
+            url: `https://id.wikipedia.org/wiki/${encodeURIComponent((item.title || '').replace(/ /g, '_'))}`
+          });
+        }
+      }
+    } catch {}
+    if (results.length === 0) {
+      return JSON.stringify({ ok: false, message: `Tidak ditemukan hasil instan untuk "${q}".` });
+    }
+    return JSON.stringify({ ok: true, kata_kunci: q, hasil: results });
   }
   return JSON.stringify({ error: 'Tool tidak dikenal.' });
 }
